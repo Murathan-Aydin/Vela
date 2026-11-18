@@ -1,0 +1,60 @@
+name: Vela
+
+options:
+  bundleIdPrefix: fr.madev
+  deploymentTarget:
+    macOS: "15.4"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Signé avec le certificat « Apple Development » (gratuit, lié à ton identifiant Apple) plutôt qu'en
+    # « Sign to Run Locally » : 1Password vérifie la signature d'une app avant de la remplir (⌘\).
+    DEVELOPMENT_TEAM: L266993242
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: Apple Development
+    PROVISIONING_PROFILE_SPECIFIER: ""
+
+targets:
+  Vela:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.madev.vela
+        PRODUCT_NAME: Vela
+        # Icône : Sources/Assets.xcassets/AppIcon (source vectorielle : Design/vela-icon.svg)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # App perso, pas sur l'App Store : pas de sandbox, donc pas de galère
+        # d'autorisations pour les téléchargements, l'envoi de fichiers, etc.
+        ENABLE_APP_SANDBOX: NO
+        # Runtime renforcé : comme les navigateurs du commerce (1Password vérifie la signature du navigateur).
+        ENABLE_HARDENED_RUNTIME: YES
+    # Avec le runtime renforcé, la caméra et le micro doivent être déclarés (Meet, Teams…).
+    entitlements:
+      path: Sources/Vela.entitlements
+      properties:
+        com.apple.security.device.camera: true
+        com.apple.security.device.audio-input: true
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Vela
+        # Menus système (Fichier, Édition…) en français
+        CFBundleDevelopmentRegion: fr
+        CFBundleLocalizations: [fr]
+        LSApplicationCategoryType: public.app-category.productivity
+        NSCameraUsageDescription: Les sites (Meet, Teams…) peuvent demander la caméra.
+        NSMicrophoneUsageDescription: Les sites (Meet, Teams…) peuvent demander le micro.
+        # Assistant IA : le LLM local tourne souvent en http (localhost, adresse IP, nom .local).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        # Permet de choisir Vela comme navigateur par défaut.
+        CFBundleURLTypes:
+          - CFBundleURLName: Web site URL
+            CFBundleURLSchemes: [http, https]

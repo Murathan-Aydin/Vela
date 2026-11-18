@@ -1,0 +1,74 @@
+import Foundation
+
+/// Décide si ce qui est tapé est une adresse ou une recherche Google.
+enum Omnibox {
+    enum Target {
+        case url(URL)
+        case search(String)
+    }
+
+    static func interpret(_ input: String) -> Target {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // URL complète : https://…, file://…, about:blank
+        if let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+           ["http", "https", "file", "about"].contains(scheme),
+           url.host != nil || scheme == "about" || scheme == "file" {
+            return .url(url)
+        }
+
+        // Domaine sans schéma : github.com, oid-smart-solutions.com/x, localhost:3000, 192.168.1.10
+        if !text.contains(" "), let host = hostPart(of: text), isLocal(host) || looksLikeDomain(host),
+           let url = URL(string: (isLocal(host) ? "http://" : "https://") + text) {
+            return .url(url)
+        }
+
+        return .search(text)
+    }
+
+    static func searchURL(_ query: String) -> URL {
+        var components = URLComponents(string: "https://www.google.com/search")!
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        return components.url!
+    }
+
+    private static func hostPart(of text: String) -> String? {
+        let beforePath = text.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        let host = beforePath.split(separator: ":").first.map(String.init) ?? ""
+        return host.isEmpty ? nil : host.lowercased()
+    }
+
+    private static func isLocal(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".")
+        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+    }
+
+    private static func looksLikeDomain(_ host: String) -> Bool {
+        let parts = host.split(separator: ".")
+        guard parts.count >= 2, let tld = parts.last, parts.allSatisfy({ !$0.isEmpty }) else { return false }
+        return tld.count >= 2 && tld.allSatisfy { $0.isLetter }
+    }
+}
+
+/// Suggestions de recherche Google pendant la saisie.
+/// Point d'accès non officiel mais utilisé par la plupart des navigateurs alternatifs.
+enum GoogleSuggest {
+    static func fetch(_ query: String) async -> [String] {
+        var components = URLComponents(string: "https://suggestqueries.google.com/complete/search")!
+        components.queryItems = [
+            URLQueryItem(name: "client", value: "firefox"),
+            URLQueryItem(name: "hl", value: "fr"),
+            URLQueryItem(name: "ie", value: "utf-8"),
+            URLQueryItem(name: "oe", value: "utf-8"),
+            URLQueryItem(name: "q", value: query)
+        ]
+        guard let url = components.url,
+              let result = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: result.0) as? [Any],
+              json.count > 1,
+              let list = json[1] as? [String]
+        else { return [] }
+        return list
+    }
+}

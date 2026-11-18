@@ -1,0 +1,5 @@
+.DS_Store
+*.xcodeproj/
+DerivedData/
+xcuserdata/
+build.noindex/
