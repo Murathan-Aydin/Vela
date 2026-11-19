@@ -224,6 +224,53 @@ extension VelaWebView {
     /// Complète le menu de WebKit. Sur le fond de la page (WebKit ne propose que Précédent, Recharger,
     /// Inspecter), on ajoute ce que proposent Dia et Chrome ; sur une vidéo, l'image dans l'image ;
     /// partout, les entrées des extensions (1Password…).
+    /// Clic droit > Assistant : les actions de l'IA sur la page (ou sur le passage sélectionné), réponse dans le
+    /// panneau ⌘J.
+    private func assistantMenu(for owner: BrowserTab, selection: Bool) -> NSMenuItem {
+        let root = NSMenuItem(title: "Assistant", action: nil, keyEquivalent: "")
+        root.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
+        let submenu = NSMenu()
+        let ask = { [weak owner] (prompt: String) in
+            guard let store = owner?.store else { return }
+            store.assistant.open()
+            store.assistant.quickAction(prompt, store: store)
+        }
+        if selection {
+            // Sur le passage : il est cité dans la question, comme « Demander à l'assistant ».
+            for (title, instruction) in [("Expliquer la sélection", "Explique simplement ce passage :"),
+                                         ("Résumer la sélection", "Résume ce passage en deux ou trois phrases :"),
+                                         ("Traduire la sélection", "Traduis ce passage en français (en anglais s'il est déjà en français) :"),
+                                         ("Reformuler la sélection", "Reformule ce passage plus clairement, en corrigeant les fautes :")] {
+                submenu.addItem(MenuAction(title: title) { [weak owner] in
+                    Task { @MainActor in
+                        guard let owner else { return }
+                        // Page intégrée (Gmail Chat) : la sélection lue par la barre ✦.
+                        var text = await owner.selectedText() ?? ""
+                        if text.isEmpty { text = owner.selection?.text ?? "" }
+                        guard !text.isEmpty else { return }
+                        ask(instruction + "\n\n« \(text.prefix(4_000)) »")
+                    }
+                }.item)
+            }
+            submenu.addItem(.separator())
+        }
+        submenu.addItem(MenuAction(title: "Résumer la page") { ask("Résume cette page en quelques points.") }.item)
+        submenu.addItem(MenuAction(title: "Traduire la page") {
+            ask("Traduis le contenu principal de cette page en français.")
+        }.item)
+        submenu.addItem(MenuAction(title: "Points clés et actions à faire") {
+            ask("Liste les points clés de cette page, puis ce qu'il y a à faire (dates, demandes, décisions).")
+        }.item)
+        submenu.addItem(MenuAction(title: "Point sur tous les onglets de l'espace") { ask("/espace") }.item)
+        submenu.addItem(MenuAction(title: "Copier le tableau de la page en CSV") { ask("/tableau") }.item)
+        submenu.addItem(.separator())
+        submenu.addItem(MenuAction(title: "Poser une question sur la page…") { [weak owner] in
+            owner?.store?.assistant.open()
+        }.item)
+        root.submenu = submenu
+        return root
+    }
+
     func addPageItems(to menu: NSMenu, at point: NSPoint) {
         guard let owner else { return }
         let ids = Set(menu.items.compactMap { $0.identifier?.rawValue })
@@ -237,8 +284,15 @@ extension VelaWebView {
             menu.insertItem(.separator(), at: 1)
         }
 
+        // Sous-menu « Assistant » partout (page, cadre intégré comme Gmail Chat, texte sélectionné).
+        let selected = ids.contains("WKMenuItemIdentifierCopy") || ids.contains("WKMenuItemIdentifierLookUp")
+        if owner.url?.scheme?.hasPrefix("http") == true {
+            menu.insertItem(assistantMenu(for: owner, selection: selected), at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
+
         // Texte sélectionné : « Demander à l'assistant » (comme dans la maquette).
-        if ids.contains("WKMenuItemIdentifierCopy") || ids.contains("WKMenuItemIdentifierLookUp") {
+        if selected {
             let ask = MenuAction(title: "Demander à l'assistant") { [weak owner] in
                 Task { @MainActor in
                     guard let owner, let text = await owner.selectedText(), !text.isEmpty else { return }
