@@ -57,4 +57,16 @@ struct OmniboxTests {
         #expect(!Omnibox.sameAddress(page, URL(string: "https://ma-dev.fr/")))
         #expect(!Omnibox.sameAddress(page, nil))
     }
+
+    @Test("Résultats de recherche reconnus ; pages ordinaires non")
+    func searchResults() {
+        #expect(Omnibox.isSearchResults(URL(string: "https://www.google.com/search?q=youtube")))
+        #expect(Omnibox.isSearchResults(URL(string: "https://www.google.fr/search?q=vela&hl=fr")))
+        #expect(Omnibox.isSearchResults(URL(string: "https://duckduckgo.com/?q=vela")))
+        #expect(Omnibox.isSearchResults(URL(string: "https://www.bing.com/search?q=vela")))
+        #expect(!Omnibox.isSearchResults(URL(string: "https://www.google.com/maps?q=lyon")))
+        #expect(!Omnibox.isSearchResults(URL(string: "https://www.youtube.com/results?search_query=x")))
+        #expect(!Omnibox.isSearchResults(URL(string: "https://ma-dev.fr/")))
+        #expect(!Omnibox.isSearchResults(URL(string: "https://duckduckgo.com/")))
+    }
 }

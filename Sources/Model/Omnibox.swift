@@ -45,6 +45,23 @@ enum Omnibox {
         return bareHost + (parts.port.map { port in ":\(port)" } ?? "") + path + query
     }
 
+    /// Page de résultats d'un moteur de recherche (Google, Bing, DuckDuckGo, Brave, Ecosia, Qwant, Startpage,
+    /// Kagi, Yahoo) : seul endroit où le résumé des liens au survol est utile par défaut.
+    static func isSearchResults(_ url: URL?) -> Bool {
+        guard let url, let host = url.host?.lowercased() else { return false }
+        let path = url.path.lowercased()
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let hasQuery = query.contains { item in ["q", "p", "query"].contains(item.name) && !(item.value ?? "").isEmpty }
+        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        if bare.hasPrefix("google.") { return path == "/search" && hasQuery }
+        let engines: [(host: String, paths: [String])] = [
+            ("bing.com", ["/search"]), ("duckduckgo.com", ["/", "/html", "/html/"]), ("html.duckduckgo.com", ["/html", "/html/"]),
+            ("search.brave.com", ["/search"]), ("ecosia.org", ["/search"]), ("qwant.com", ["/"]),
+            ("startpage.com", ["/sp/search", "/do/search"]), ("kagi.com", ["/search"]), ("search.yahoo.com", ["/search"])
+        ]
+        return engines.contains { engine in bare == engine.host && engine.paths.contains(path) } && hasQuery
+    }
+
     static func searchURL(_ query: String) -> URL {
         var components = URLComponents(string: "https://www.google.com/search")!
         components.queryItems = [URLQueryItem(name: "q", value: query)]

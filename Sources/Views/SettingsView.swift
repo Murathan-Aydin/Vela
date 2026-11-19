@@ -375,6 +375,7 @@ private struct AssistantSettingsForm: View {
     @AppStorage(Assistant.autoActKey) private var autoAct = true
     @AppStorage(LinkPreviewer.cloudKey) private var linkPreviewCloud = false
     @AppStorage(LinkPreviewer.delayKey) private var linkPreviewDelay = 1.5
+    @AppStorage(LinkPreviewer.everywhereKey) private var linkPreviewEverywhere = false
     @State private var key = ""
     @State private var checking = false
 
@@ -448,6 +449,10 @@ private struct AssistantSettingsForm: View {
             Section {
                 Toggle("Résumer un lien quand la souris reste dessus", isOn: $linkPreview)
                 if linkPreview {
+                    Picker("Où", selection: $linkPreviewEverywhere) {
+                        Text("Résultats de recherche (Google, Bing, DuckDuckGo…)").tag(false)
+                        Text("Sur tous les sites").tag(true)
+                    }
                     LabeledContent("Délai") {
                         HStack {
                             Slider(value: $linkPreviewDelay, in: 0.8...4, step: 0.1)
