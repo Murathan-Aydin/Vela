@@ -136,6 +136,8 @@ struct AssistantPanel: View {
                     ForEach(assistant.messages) { message in
                         MessageView(message: message,
                                     open: { url in store.openTab(url: url) },
+                                    execute: { assistant.executePlan(message.id, store: store) },
+                                    cancel: { assistant.cancelPlan(message.id) },
                                     canHighlight: message.readsCurrentPage && !assistant.isBusy,
                                     highlight: { assistant.highlight(message.id, store: store) },
                                     clear: { assistant.clearHighlights(store: store) })
@@ -158,27 +160,55 @@ struct AssistantPanel: View {
     }
 
     private var quickActions: some View {
+        ScrollView(.horizontal, showsIndicators: false) { quickActionButtons }
+            .disabled(assistant.isBusy)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+    }
+
+    private var quickActionButtons: some View {
         HStack(spacing: 6) {
             QuickAction(title: "Résumer la page") {
                 assistant.quickAction("Résume cette page en quelques points.", store: store)
             }
+            QuickAction(title: "Point sur l'espace") {
+                assistant.quickAction("/espace", store: store)
+            }
             QuickAction(title: "Traduire") {
                 assistant.quickAction("Traduis le contenu principal de cette page en français.", store: store)
             }
-            QuickAction(title: "Extraire un tableau") {
-                assistant.quickAction("Extrais les données principales de cette page sous forme de tableau Markdown.",
-                                      store: store)
-            }
+            TableExportButton()
         }
-        .disabled(assistant.isBusy)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
     }
 
     // MARK: - Saisie
 
     private var input: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Commandes « / » : la liste apparaît dès qu'on tape « / ».
+            let commands = AssistantCommand.suggestions(for: assistant.draft)
+            if !commands.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(commands) { command in
+                        Button {
+                            assistant.draft = "/" + command.rawValue + " "
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("/" + command.rawValue)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(AssistantPanel.violet)
+                                Text(command.title).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 2)
+            }
             TextField("Demande quelque chose sur cette page, ou @ pour un autre onglet",
                       text: $assistant.draft, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -231,7 +261,7 @@ struct AssistantPanel: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!assistant.isBusy && assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
+                // Pas de ⌘↩ ici : déjà pris par « Ouvrir l'aperçu dans un onglet ». Entrée envoie (onSubmit).
                 .help(assistant.isBusy ? "Arrêter" : "Envoyer (Entrée)")
             }
         }
@@ -287,6 +317,9 @@ private struct MessageView: View {
     let message: AssistantMessage
     /// Ouvre une source web dans un nouvel onglet.
     let open: (URL) -> Void
+    /// Plan d'actions sur la page : l'exécuter ou l'abandonner.
+    let execute: () -> Void
+    let cancel: () -> Void
     /// La réponse parle de la page affichée : « Surligner dans la page » (comme la maquette).
     let canHighlight: Bool
     let highlight: () -> Void
@@ -321,6 +354,9 @@ private struct MessageView: View {
                             MetaChip(text: duration.formatted(.number.precision(.fractionLength(1))) + " s · local")
                         }
                     }
+                }
+                if let plan = message.plan {
+                    PlanCard(plan: plan, execute: execute, cancel: cancel)
                 }
                 if !message.webSources.isEmpty {
                     WebSourcesList(sources: message.webSources, open: open)
@@ -368,6 +404,161 @@ extension MessageView {
             .buttonStyle(.plain)
             .help("Le modèle retrouve les éléments de sa réponse dans la page, Vela les surligne")
         }
+    }
+}
+
+/// Plan d'actions sur la page : chaque action, puis « Exécuter » / « Annuler ». Après exécution, le résultat
+/// de chaque action (faite, élément introuvable, refusée).
+private struct PlanCard: View {
+    let plan: PageActionPlan
+    let execute: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(plan.actions) { action in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: symbol(for: action))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(color(for: action))
+                        .frame(width: 14)
+                    Text(action.summary)
+                        .font(.system(size: 12.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            switch plan.state {
+            case .proposed:
+                let started = plan.actions.contains { action in action.outcome != nil }
+                HStack(spacing: 8) {
+                    Button(action: execute) {
+                        Label(started ? "Confirmer" : "Exécuter", systemImage: started ? "checkmark" : "play.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
+                            .background(Capsule().fill(AssistantPanel.violet))
+                    }
+                    .buttonStyle(.plain)
+                    Button("Annuler", action: cancel)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(started ? "Envoi, paiement ou suppression : ton accord d'abord" : "Rien n'est fait sans ton accord")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            case .running:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Actions en cours…").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            case .executed:
+                let done = plan.actions.filter { action in action.outcome == .done }.count
+                Label(done == plan.actions.count ? "Fait" : "\(done) sur \(plan.actions.count) faites",
+                      systemImage: done == plan.actions.count ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(done == plan.actions.count ? Color.green : Color.orange)
+            case .cancelled:
+                Text("Annulé").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AssistantPanel.violet.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AssistantPanel.violet.opacity(0.25)))
+    }
+
+    private func symbol(for action: PageAction) -> String {
+        switch action.outcome {
+        case .done?: return "checkmark"
+        case .notFound?: return "questionmark"
+        case .refused?: return "nosign"
+        case nil where PageAgent.isRisky(action):
+            return "hand.raised"
+        case nil:
+            switch action.kind {
+            case .fill: return "character.cursor.ibeam"
+            case .select: return "list.bullet"
+            case .check, .uncheck: return "checkmark.square"
+            case .click: return "cursorarrow.click"
+            }
+        }
+    }
+
+    private func color(for action: PageAction) -> Color {
+        switch action.outcome {
+        case .done?: .green
+        case .notFound?, .refused?: .orange
+        case nil: AssistantPanel.violet
+        }
+    }
+}
+
+/// « Tableaux » : les tableaux de la page, à copier ou enregistrer en CSV (sans passer par le modèle : exact).
+private struct TableExportButton: View {
+    @EnvironmentObject private var store: BrowserStore
+    @State private var open = false
+    @State private var tables: [PageAgent.Table]?
+    @State private var copied: Int?
+
+    var body: some View {
+        QuickAction(title: "Tableaux → CSV") {
+            tables = nil
+            open = true
+            Task {
+                if let tab = store.activeTab { tables = await PageAgent.tables(in: tab) } else { tables = [] }
+            }
+        }
+        .popover(isPresented: $open, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Tableaux de la page").font(.system(size: 13, weight: .semibold))
+                if let tables {
+                    if tables.isEmpty {
+                        Text("Aucun tableau trouvé sur cette page.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    ForEach(tables) { table in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(table.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                                Text("\(table.rows) lignes · \(table.columns) colonnes")
+                                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            Button(copied == table.id ? "Copié" : "Copier") { Task { await copy(table) } }
+                                .controlSize(.small)
+                            Button("Enregistrer…") { Task { await save(table) } }
+                                .controlSize(.small)
+                        }
+                    }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(12)
+            .frame(width: 340)
+            .opaquePopoverBackground()
+        }
+    }
+
+    private func copy(_ table: PageAgent.Table) async {
+        guard let tab = store.activeTab, let csv = await PageAgent.csv(table: table.id, in: tab) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(csv, forType: .string)
+        copied = table.id
+    }
+
+    private func save(_ table: PageAgent.Table) async {
+        guard let tab = store.activeTab, let csv = await PageAgent.csv(table: table.id, in: tab) else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = (table.title.isEmpty ? "tableau" : table.title)
+            .replacingOccurrences(of: "/", with: "-") + ".csv"
+        open = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // BOM UTF-8 : Excel reconnaît alors les accents.
+        try? (Data([0xEF, 0xBB, 0xBF]) + Data(csv.utf8)).write(to: url)
     }
 }
 

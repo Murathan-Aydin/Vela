@@ -33,9 +33,17 @@ final class WindowButtons: NSObject {
     static let holderSize = NSSize(width: 63, height: 30)
     static let firstCenter = NSPoint(x: 11, y: 15)
     static let confirmCloseKey = "window.confirmClose"
+    /// Plein écran au moment de quitter : rétabli au lancement suivant (macOS ne le fait pas toujours, par
+    /// exemple après une mise à jour de l'app).
+    static let fullScreenKey = "window.fullScreen"
+    private var restoredFullScreen = false
 
     /// Fenêtre(s) du navigateur. Les autres (Réglages, code source, alertes) gardent leurs boutons normaux.
     private let managed = NSHashTable<NSWindow>.weakObjects()
+    /// Store de chaque fenêtre du navigateur (fenêtre principale et fenêtres ouvertes avec ⌘N).
+    private let stores = NSMapTable<NSWindow, BrowserStore>.weakToWeakObjects()
+
+    func store(for window: NSWindow) -> BrowserStore? { stores.object(forKey: window) ?? store }
     private var observers: [NSObjectProtocol] = []
 
     private override init() {
@@ -57,12 +65,18 @@ final class WindowButtons: NSObject {
                     switch name {
                     case NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification:
                         self.setFullScreen(true, window)
+                        if name == NSWindow.didEnterFullScreenNotification {
+                            UserDefaults.standard.set(true, forKey: Self.fullScreenKey)
+                        }
                     case NSWindow.willExitFullScreenNotification:
                         // Pendant l'animation de sortie, macOS montrerait ses boutons par-dessus l'en-tête.
-                        self.setFullScreen(false, window)
+                        // La mise en page ne change qu'à la fin (didExit) : la changer pendant la transition
+                        // faisait planter AppKit (« _postWindowNeedsUpdateConstraints »).
                         self.hideOriginals(of: window)
+                        return
                     case NSWindow.didExitFullScreenNotification:
                         self.setFullScreen(false, window)
+                        UserDefaults.standard.set(false, forKey: Self.fullScreenKey)
                     default:
                         break
                     }
@@ -77,12 +91,23 @@ final class WindowButtons: NSObject {
     }
 
     /// Fenêtre du navigateur : ses boutons d'origine sont gérés ici.
-    func manage(_ window: NSWindow) {
+    func manage(_ window: NSWindow, store: BrowserStore?) {
         let isNew = !managed.contains(window)
         managed.add(window)
+        if let store { stores.setObject(store, forKey: window) }
         // macOS restaure la fenêtre telle qu'on l'a laissée : réduite dans le Dock, Vela semblait ne pas s'ouvrir.
         if isNew && window.isMiniaturized { window.deminiaturize(nil) }
         settle(window)
+        // Première fenêtre du lancement : de nouveau en plein écran si on l'avait quittée ainsi.
+        if isNew, !restoredFullScreen {
+            restoredFullScreen = true
+            if UserDefaults.standard.bool(forKey: Self.fullScreenKey) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak window] in
+                    guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+                    window.toggleFullScreen(nil)
+                }
+            }
+        }
     }
 
     /// Plein écran : boutons d'origine visibles (macOS les montre avec la barre des menus). Sinon masqués.
@@ -104,8 +129,12 @@ final class WindowButtons: NSObject {
         Self.types.compactMap { type in window.standardWindowButton(type) }
     }
 
+    /// Au tour suivant de la boucle, hors de la mise en page d'AppKit : SwiftUI ne doit pas redemander une mise en
+    /// page pendant que la fenêtre calcule la sienne (transition de plein écran), sinon AppKit lève une exception.
     private func setFullScreen(_ on: Bool, _ window: NSWindow) {
-        if let layout = store?.layout, layout.isFullScreen != on {
+        guard let layout = store(for: window)?.layout, layout.isFullScreen != on else { return }
+        DispatchQueue.main.async {
+            guard layout.isFullScreen != on else { return }
             withAnimation(.easeInOut(duration: 0.25)) { layout.isFullScreen = on }
         }
     }
@@ -115,8 +144,11 @@ final class WindowButtons: NSObject {
     /// Rouge : confirmation avec le nombre d'onglets par espace (« Ne plus demander » possible).
     @objc func closeWindow(_ sender: Any?) {
         guard let window = (sender as? NSView)?.window ?? NSApp.keyWindow else { return }
-        let spaces = (store?.spaces ?? []).filter { space in !space.tabs.isEmpty }
+        let windowStore = store(for: window)
+        let spaces = (windowStore?.spaces ?? []).filter { space in !space.tabs.isEmpty }
         let total = spaces.reduce(0) { sum, space in sum + space.tabs.count }
+        // Une autre fenêtre du navigateur reste ouverte : Vela ne se ferme pas.
+        let others = managed.allObjects.contains { other in other !== window && other.isVisible }
         guard UserDefaults.standard.bool(forKey: Self.confirmCloseKey), total > 0 else {
             window.close()
             return
@@ -126,8 +158,16 @@ final class WindowButtons: NSObject {
         let lines = spaces.map { space in
             "• \(space.tabs.count) onglet\(space.tabs.count > 1 ? "s" : "") dans \(space.name)"
         }
-        alert.informativeText = "Vela se ferme avec ses \(total) onglet\(total > 1 ? "s" : ""), "
-            + "qui seront rouverts au prochain lancement :\n" + lines.joined(separator: "\n")
+        if windowStore?.isSecondary == true {
+            alert.informativeText = "Ses \(total) onglet\(total > 1 ? "s" : "") seront fermés :\n"
+                + lines.joined(separator: "\n")
+        } else if others {
+            alert.informativeText = "Ses \(total) onglet\(total > 1 ? "s" : "") seront rouverts au prochain "
+                + "lancement :\n" + lines.joined(separator: "\n")
+        } else {
+            alert.informativeText = "Vela se ferme avec ses \(total) onglet\(total > 1 ? "s" : ""), "
+                + "qui seront rouverts au prochain lancement :\n" + lines.joined(separator: "\n")
+        }
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = "Ne plus demander"
         let close = alert.addButton(withTitle: "Fermer")
@@ -276,15 +316,24 @@ struct WindowLights: NSViewRepresentable {
 
 /// À l'ouverture de la fenêtre : boutons d'origine masqués (les supports ont les leurs).
 struct WindowChromeObserver: NSViewRepresentable {
-    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+    let store: BrowserStore
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.store = store
+        return view
+    }
+
     func updateNSView(_ view: ObserverView, context: Context) {}
 
     final class ObserverView: NSView {
+        weak var store: BrowserStore?
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
-            DispatchQueue.main.async { [weak window] in
-                if let window { WindowButtons.shared.manage(window) }
+            DispatchQueue.main.async { [weak window, weak self] in
+                if let window { WindowButtons.shared.manage(window, store: self?.store) }
             }
         }
     }

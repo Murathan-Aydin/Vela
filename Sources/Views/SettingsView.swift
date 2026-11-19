@@ -146,8 +146,106 @@ private struct TabsSettings: View {
                 Text("La vidéo de l'onglet que tu quittes continue dans une petite fenêtre, et revient dans sa page "
                      + "quand tu y retournes. Sinon : ⌥⌘P, ou clic droit sur la vidéo > Image dans l'image.")
             }
+            LinkRulesSection()
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Règles de liens : site → espace, pour les liens qui arrivent d'autres apps.
+/// Mes actions de la barre de sélection : un nom (le bouton) et la consigne donnée à l'assistant.
+private struct CustomSelectionActionsSection: View {
+    @AppStorage(CustomSelectionAction.key) private var data = Data()
+
+    private var actions: Binding<[CustomSelectionAction]> {
+        Binding(get: { CustomSelectionAction.decode(data) },
+                set: { actions in data = CustomSelectionAction.encode(actions) })
+    }
+
+    var body: some View {
+        Section {
+            ForEach(actions) { $action in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField("Nom du bouton", text: $action.title)
+                            .font(.headline)
+                        Button {
+                            actions.wrappedValue.removeAll { other in other.id == action.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Supprimer l'action")
+                    }
+                    TextField("Consigne pour l'assistant", text: $action.prompt, axis: .vertical)
+                        .lineLimit(2...5)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            }
+            Button("Ajouter une action") {
+                actions.wrappedValue.append(CustomSelectionAction(
+                    title: actions.wrappedValue.isEmpty ? "Tâche" : "",
+                    prompt: actions.wrappedValue.isEmpty
+                        ? "Transforme ce passage en tâche : un titre court, une description en une phrase, "
+                            + "l'échéance si elle est mentionnée."
+                        : ""))
+            }
+        } header: {
+            Text("Mes actions")
+        } footer: {
+            Text("Boutons ajoutés à la barre de sélection : le passage sélectionné est envoyé à l'assistant avec "
+                 + "ta consigne (ex. « Tâche Vikunja », « Réponse polie », « Extraire les dates »).")
+        }
+    }
+}
+
+private struct LinkRulesSection: View {
+    @EnvironmentObject private var store: BrowserStore
+    @State private var newPattern = ""
+
+    var body: some View {
+        Section {
+            ForEach($store.linkRules) { $rule in
+                HStack {
+                    Text(rule.pattern)
+                    Spacer()
+                    Picker("", selection: $rule.spaceID) {
+                        ForEach(store.spaces) { space in Text(space.name).tag(space.id) }
+                        if !store.spaces.contains(where: { space in space.id == rule.spaceID }) {
+                            Text("Espace supprimé").tag(rule.spaceID)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    Button {
+                        store.linkRules.removeAll { other in other.id == rule.id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Supprimer la règle")
+                }
+            }
+            HStack {
+                TextField("Site (ex. github.com, google.com/maps)", text: $newPattern)
+                    .onSubmit(add)
+                Button("Ajouter", action: add)
+                    .disabled(LinkRules.normalized(newPattern).isEmpty)
+            }
+        } header: {
+            Text("Règles de liens")
+        } footer: {
+            Text("Les liens de ces sites qui viennent d'autres apps (Mail, Slack, Notes…) s'ouvrent dans l'espace "
+                 + "choisi, dans l'onglet déjà ouvert s'il y en a un. Aussi : clic droit sur un onglet > "
+                 + "« Toujours ouvrir … dans ».")
+        }
+    }
+
+    private func add() {
+        // Nouvelle règle : l'espace affiché par défaut, à changer dans la liste.
+        store.setLinkRule(newPattern, space: store.space.id)
+        newPattern = ""
     }
 }
 
@@ -209,8 +307,11 @@ private struct AssistantSettingsForm: View {
     @ObservedObject var history: AssistantHistory
     @AppStorage(Assistant.Key.baseURL) private var customURL = AssistantProvider.custom.defaultBaseURL
     @AppStorage(SelectionActions.enabledKey) private var selectionBar = true
+    @AppStorage(SelectionActions.compactKey) private var selectionCompact = true
+    @AppStorage(Assistant.unloadMinutesKey) private var unloadMinutes = 2.0
     @AppStorage(AssistantHistory.enabledKey) private var keepHistory = true
     @AppStorage(LinkPreviewer.enabledKey) private var linkPreview = true
+    @AppStorage(Assistant.autoActKey) private var autoAct = true
     @AppStorage(LinkPreviewer.cloudKey) private var linkPreviewCloud = false
     @AppStorage(LinkPreviewer.delayKey) private var linkPreviewDelay = 1.5
     @State private var key = ""
@@ -274,6 +375,16 @@ private struct AssistantSettingsForm: View {
             }
 
             Section {
+                Toggle("Agir sur la page sans confirmation", isOn: $autoAct)
+            } header: {
+                Text("Actions sur la page")
+            } footer: {
+                Text("Remplir, choisir, cocher et les clics ordinaires se font tout de suite. Les clics qui engagent "
+                     + "(envoyer, payer, commander, supprimer) attendent toujours ton accord. Commandes : /remplir, "
+                     + "/chercher, /resumer, /traduire, /tableau, /page.")
+            }
+
+            Section {
                 Toggle("Résumer un lien quand la souris reste dessus", isOn: $linkPreview)
                 if linkPreview {
                     LabeledContent("Délai") {
@@ -298,10 +409,14 @@ private struct AssistantSettingsForm: View {
 
             Section {
                 Toggle("Barre d'actions sur le texte sélectionné", isOn: $selectionBar)
+                Toggle("Seulement l'icône ✦ (la barre s'ouvre au clic)", isOn: $selectionCompact)
+                    .disabled(!selectionBar)
             } footer: {
                 Text("Sélectionne un passage dans une page : Expliquer, Résumer, Traduire, Reformuler ou Demander, "
                      + "puis « Continuer dans le chat » pour poursuivre dans le panneau (⌘J).")
             }
+            CustomSelectionActionsSection()
+                .disabled(!selectionBar)
         }
         .formStyle(.grouped)
         .onAppear { loadKey() }
@@ -324,6 +439,16 @@ private struct AssistantSettingsForm: View {
             }
         case .ollama:
             OllamaSetup(assistant: assistant)
+            Picker("Libérer la mémoire du modèle", selection: $unloadMinutes) {
+                Text("Après 30 s sans s'en servir").tag(0.5)
+                Text("Après 2 min").tag(2.0)
+                Text("Après 10 min").tag(10.0)
+                Text("Jamais (réponses plus rapides)").tag(0.0)
+            }
+            Text("Un modèle local occupe plusieurs Go de mémoire tant qu'il est chargé. Vela le libère quand tu ne "
+                 + "t'en sers plus (et 30 s après la fermeture du panneau) ; il se recharge en quelques secondes "
+                 + "à la question suivante.")
+                .font(.footnote).foregroundStyle(.secondary)
         case .custom:
             TextField("Adresse du serveur", text: $customURL, prompt: Text(AssistantProvider.custom.defaultBaseURL))
                 .onSubmit { test() }
