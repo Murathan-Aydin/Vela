@@ -34,6 +34,7 @@ enum WebConfig {
         ExtensionManager.shared.attach(to: config)
         Autofill.install(in: config.userContentController)
         SelectionActions.install(in: config.userContentController)
+        WebNotifications.install(in: config.userContentController)
         config.applicationNameForUserAgent = safariSuffix
         config.preferences.isElementFullscreenEnabled = true
         // Image dans l'image pour les vidéos (réglage interne de WebKit, activé dans Safari).

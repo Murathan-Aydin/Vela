@@ -154,6 +154,8 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 - **Historique** (⌘Y) : pages visitées groupées par jour, recherche, effacer la dernière heure / aujourd'hui / tout.
 - **Onglets en double** : ouvrir une page déjà ouverte affiche son onglet ; menu de l'espace > « Fermer les
   onglets en double ».
+- **Notifications des sites** (Gmail, Google Chat…) : dans le centre de notifications de macOS, autorisation par
+  site (Réglages > Général). Le site doit rester ouvert dans un onglet (il n'est alors pas mis en veille).
 - **Règles de liens** (Air Traffic Control d'Arc) : clic droit sur un onglet > « Toujours ouvrir github.com dans »,
   ou Réglages > Onglets. Les liens de ce site venus d'autres apps s'ouvrent dans l'espace choisi.
 - **Session séparée par espace** (profils d'Arc) : menu « … » de l'espace > Session séparée (activée d'office
