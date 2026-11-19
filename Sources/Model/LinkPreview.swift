@@ -12,6 +12,8 @@ final class LinkPreviewer: ObservableObject {
     static let enabledKey = "linkPreview.enabled"
     static let cloudKey = "linkPreview.cloud"
     static let delayKey = "linkPreview.delay"
+    /// Résumés au survol sur tous les sites ; sinon (par défaut) seulement sur les pages de résultats de recherche.
+    static let everywhereKey = "linkPreview.everywhere"
 
     struct Preview: Equatable {
         let url: URL
@@ -49,6 +51,8 @@ final class LinkPreviewer: ObservableObject {
         if preview != nil { withAnimation(.easeOut(duration: 0.12)) { preview = nil } }
         guard UserDefaults.standard.bool(forKey: Self.enabledKey), let link, let target = Self.target(of: link, from: tab.url)
         else { return }
+        // Par défaut, seulement sur les résultats de recherche (Google…) : ailleurs, la carte gênait la lecture.
+        guard UserDefaults.standard.bool(forKey: Self.everywhereKey) || Omnibox.isSearchResults(tab.url) else { return }
         let delay = max(0.5, UserDefaults.standard.double(forKey: Self.delayKey))
         task = Task { [weak self, weak tab] in
             try? await Task.sleep(for: .seconds(delay))

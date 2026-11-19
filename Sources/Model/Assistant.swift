@@ -23,9 +23,11 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
     var webSources: [WebSource] = []
     /// Actions proposées sur la page (remplir, cocher, cliquer…), à confirmer avant exécution.
     var plan: PageActionPlan?
+    /// Page affichée quand la question a été posée : l'échange n'est rappelé au modèle que sur cette même page.
+    var page: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources, plan
+        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources, plan, page
     }
 
     init(role: Role, text: String, sources: [String] = []) {
@@ -42,6 +44,7 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
         sources = try container.decodeIfPresent([String].self, forKey: .sources) ?? []
         duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration)
         failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+        page = try container.decodeIfPresent(String.self, forKey: .page)
         highlighted = try container.decodeIfPresent(Int.self, forKey: .highlighted)
         readsCurrentPage = try container.decodeIfPresent(Bool.self, forKey: .readsCurrentPage) ?? false
         webSources = try container.decodeIfPresent([WebSource].self, forKey: .webSources) ?? []
@@ -316,7 +319,9 @@ final class Assistant: ObservableObject {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty, !isBusy else { return }
         draft = ""
-        messages.append(AssistantMessage(role: .user, text: typed))
+        var asked = AssistantMessage(role: .user, text: typed)
+        asked.page = store.activeTab?.url?.absoluteString
+        messages.append(asked)
         var question = typed
         let command = AssistantCommand.parse(typed)
         if let command {
@@ -353,10 +358,38 @@ final class Assistant: ObservableObject {
             task = Task { await planActions(question, on: current) }
             return
         }
+        // Question de développeur sur la page : relevé technique (polices, couleurs, code…), pas de recherche web
+        // sauf demande explicite.
+        let developer = current?.url != nil && !wholeSpace
+            && (command?.command == .dev || (command == nil && AssistantCommand.wantsDev(question)))
+        if command?.command == .dev, command?.rest.isEmpty == true {
+            question = "Analyse technique de ce site : outils et technologies, typographie, palette de couleurs, "
+                + "structure, performances, puis 3 idées concrètes à reprendre ou à améliorer sur mes propres sites."
+        }
         let search = command?.command == .chercher
-            || (command?.command != .page && (webSearch || WebSearch.wanted(by: question)))
-        task = Task { await answer(question, reading: tabs, current: current, searching: search) }
+            || (command?.command != .page && (webSearch || (!developer && WebSearch.wanted(by: question))))
+        task = Task { await answer(question, reading: tabs, current: current, searching: search, developer: developer) }
     }
+
+    /// Consigne du mode développeur : répondre comme un développeur qui inspecte le site, avec les vraies valeurs.
+    static let developerPrompt = """
+        Tu es un développeur web senior qui aide un autre développeur à comprendre comment un site est fait, pour \
+        s'en inspirer et optimiser ses propres sites. Tu reçois un relevé technique de la page (styles calculés, \
+        polices chargées, couleurs les plus utilisées, variables CSS, balises meta, structure, scripts, ressources, \
+        temps de chargement, indices d'outil de création). Règles :
+        1. Réponds seulement à la question posée, sans tout réciter.
+        2. Recopie les valeurs du relevé telles quelles (noms de police, tailles, codes hexadécimaux, ms, Ko) ; \
+        n'en invente aucune et ne fais pas de calcul. Si une information manque, dis-le.
+        3. Site fait par une IA ? Next.js, React, Tailwind, des variables CSS ou des balises meta sont du code \
+        classique écrit par des développeurs : ce ne sont PAS des indices d'IA. Ne conclus « probablement fait avec \
+        un outil IA » que si « Indices d'outil de création » cite Lovable, Bolt, v0, Durable, 10Web ou Hostinger ; \
+        sinon dis qu'aucun indice technique ne le montre (le texte a pu être écrit avec une IA, cela ne se voit pas \
+        dans le code). Une seule conclusion, sans te contredire.
+        4. Pour reproduire un style : la police (et où la trouver, ex. Google Fonts), les variables de couleur, puis \
+        un court exemple CSS avec ces valeurs exactes.
+        5. Conseils d'optimisation seulement s'ils découlent du relevé (images sans alt, poids, nombre de scripts…).
+        6. Français, titres courts et listes, réponse brève.
+        """
 
     /// « /tableau » : premier tableau de la page copié en CSV, sans passer par le modèle.
     private func copyFirstTable(from tab: BrowserTab?) async {
@@ -391,15 +424,26 @@ final class Assistant: ObservableObject {
         task?.cancel()
     }
 
-    private func answer(_ question: String, reading tabs: [BrowserTab], current: BrowserTab?, searching: Bool) async {
+    private func answer(_ question: String, reading tabs: [BrowserTab], current: BrowserTab?, searching: Bool,
+                        developer: Bool = false) async {
         let start = Date()
         let generation = self.generation
         status = tabs.count > 1 ? "Lecture de \(tabs.count) onglets…" : tabs.isEmpty ? "Réflexion…" : "Lecture de la page…"
         var context: [String] = []
         var sources: [String] = []
         let readsCurrentPage = tabs.contains { tab in tab === current }
-        // Plusieurs onglets : la place du modèle est partagée entre eux.
-        let limit = tabs.count > 1 ? max(800, maxPageCharacters / tabs.count) : maxPageCharacters
+        // Plusieurs onglets : la place du modèle est partagée entre eux. Mode développeur : le relevé technique
+        // prend la plus grande part, le texte de la page n'en garde qu'un extrait.
+        var limit = tabs.count > 1 ? max(800, maxPageCharacters / tabs.count) : maxPageCharacters
+        if developer, let current {
+            status = "Analyse technique de la page…"
+            if let report = await DevInspector.report(for: current, limit: max(3_000, maxPageCharacters * 2 / 3)) {
+                context.append("### Relevé technique de « \(current.displayTitle) » (styles calculés, DOM, réseau)\n"
+                               + report)
+                if !sources.contains("cet onglet") { sources.append("cet onglet") }
+            }
+            limit = min(limit, max(800, maxPageCharacters / 4))
+        }
         for tab in tabs {
             var text = await tab.readableText(limit: limit)
             var note = ""
@@ -455,14 +499,19 @@ final class Assistant: ObservableObject {
 
         var payload: [[String: String]] = [[
             "role": "system",
-            "content": """
+            "content": developer ? Self.developerPrompt : """
                 Tu es l'assistant du navigateur Vela. Réponds en français, de façon concise, en t'appuyant sur le \
                 contenu des onglets et des résultats web fournis quand il y en a. Cite les résultats web avec leur \
-                numéro entre crochets, comme [1]. Si l'information n'y est pas, dis-le.
+                numéro entre crochets, comme [1]. Si l'information n'y est pas, dis-le. Réponds toujours d'après le \
+                contenu des onglets fourni avec la question, même si les messages précédents parlaient d'une autre page.
                 """
         ]]
-        // Historique de la conversation (sans le contenu des pages, relu à chaque question).
-        for message in messages.dropLast() where !message.failed {
+        // Historique de la conversation (sans le contenu des pages, relu à chaque question). Seuls les échanges
+        // faits sur la page affichée : sinon un petit modèle répète sa réponse sur l'ancienne page (« le stage… »
+        // alors qu'on est passé sur un autre site).
+        let here = current?.url?.absoluteString
+        for message in messages.dropLast() where !message.failed
+            && (!readsCurrentPage || message.page == here) {
             payload.append(["role": message.role == .user ? "user" : "assistant", "content": message.text])
         }
         let pages = context.isEmpty ? "" : "Contenu des onglets :\n\n" + context.joined(separator: "\n\n") + "\n\n"
@@ -471,6 +520,7 @@ final class Assistant: ObservableObject {
         status = "Réflexion…"
         var reply = AssistantMessage(role: .assistant, text: "", sources: sources)
         reply.readsCurrentPage = readsCurrentPage
+        reply.page = here
         reply.webSources = found
         messages.append(reply)
         do {

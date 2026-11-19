@@ -68,10 +68,31 @@ enum Autofill {
       const send = (message) => { try { window.webkit.messageHandlers.velaAutofill.postMessage(message); } catch (e) {} };
       let current = null;
       let navigated = false;
+      let watch = null;
+      let last = '';
+      const leave = () => {
+        if (!current) return;
+        current = null;
+        last = '';
+        if (watch) { clearInterval(watch); watch = null; }
+        send({ type: 'blur' });
+      };
+      // Champ retiré de la page (connexion réussie dans une appli web : Termius, Grafana…), caché ou plus focalisé :
+      // aucun « focusout » n'arrive dans ce cas, la clé 1Password doit quand même disparaître.
+      const gone = (el) => {
+        if (!el.isConnected || el.disabled || document.activeElement !== el) return true;
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return true;
+        const s = getComputedStyle(el);
+        return s.visibility === 'hidden' || s.display === 'none';
+      };
       const report = () => {
-        if (!current || !current.isConnected) return;
+        if (!current) return;
+        if (gone(current)) return leave();
         const r = current.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) return;
+        const place = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+        if (place === last) return;
+        last = place;
         send({ type: 'focus', kind: current.__velaKind, x: r.left, y: r.top, w: r.width, h: r.height });
       };
       const enter = (el) => {
@@ -79,8 +100,12 @@ enum Autofill {
         if (!kind) return;
         navigated = false;
         current = el;
+        last = '';
         current.__velaKind = kind;
         report();
+        // Tant qu'un champ de connexion est actif : vérification légère (2 fois par seconde) qu'il est toujours là,
+        // et à la même place (fenêtre qui s'anime, page qui se réorganise).
+        if (!watch) watch = setInterval(report, 500);
       };
       document.addEventListener('focusin', (e) => enter(e.target), true);
       // Liste de Vela ouverte : ↓ ↑ Entrée Échap la pilotent (seules ces touches, jamais le texte tapé).
@@ -97,8 +122,9 @@ enum Autofill {
         }
       }, true);
       document.addEventListener('focusout', (e) => {
-        if (e.target === current) { current = null; send({ type: 'blur' }); }
+        if (e.target === current) leave();
       }, true);
+      window.addEventListener('pagehide', leave);
       window.addEventListener('scroll', report, { passive: true, capture: true });
       window.addEventListener('resize', report);
       if (document.activeElement) enter(document.activeElement);

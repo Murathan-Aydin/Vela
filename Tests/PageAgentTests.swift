@@ -186,4 +186,14 @@ struct AssistantCommandTests {
         #expect(!AssistantCommand.wantsSpace("résume cette page"))
         #expect(!AssistantCommand.wantsSpace("ouvre mes onglets"))
     }
+
+    @Test("Questions de développeur : analyse technique, pas une question ordinaire")
+    func developerQuestions() {
+        #expect(AssistantCommand.parse("/dev")?.command == .dev)
+        #expect(AssistantCommand.wantsDev("ce site a t'il été généré par ia ou pas ?"))
+        #expect(AssistantCommand.wantsDev("quelle police et quelles couleurs ?"))
+        #expect(AssistantCommand.wantsDev("c'est fait avec quel framework"))
+        #expect(!AssistantCommand.wantsDev("résume cette page"))
+        #expect(!AssistantCommand.wantsDev("quel est le prix de l'offre ?"))
+    }
 }

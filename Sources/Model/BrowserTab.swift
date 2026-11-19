@@ -34,6 +34,7 @@ enum WebConfig {
         ExtensionManager.shared.attach(to: config)
         Autofill.install(in: config.userContentController)
         SelectionActions.install(in: config.userContentController)
+        WebNotifications.install(in: config.userContentController)
         config.applicationNameForUserAgent = safariSuffix
         config.preferences.isElementFullscreenEnabled = true
         // Image dans l'image pour les vidéos (réglage interne de WebKit, activé dans Safari).
@@ -567,7 +568,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         const editable = (el) => visible(el) && !el.disabled && !el.readOnly;
         const inputs = Array.from(document.querySelectorAll('input')).filter(editable);
         const textLike = (i) => ['text', 'email', 'tel', ''].includes((i.type || '').toLowerCase());
-        const hint = (i) => [i.name, i.id, i.autocomplete, i.placeholder, i.getAttribute('aria-label')].join(' ').toLowerCase();
+        // Le libellé compte aussi (« Authenticator Code » au-dessus du champ, sans name ni id parlant).
+        const labelText = (i) => [...(i.labels || [])].map((l) => l.textContent).join(' ');
+        const hint = (i) => [i.name, i.id, i.autocomplete, i.placeholder, i.getAttribute('aria-label'), labelText(i)].join(' ').toLowerCase();
         // Saisie « comme au clavier » : les sites en React, Angular… voient la nouvelle valeur.
         const setValue = (el, value) => {
           el.focus();
@@ -578,8 +581,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         };
         const filled = [];
         const pass = inputs.find((i) => i.type === 'password');
-        const otpField = inputs.find((i) => i.type !== 'password' &&
-          (i.autocomplete === 'one-time-code' || /otp|totp|2fa|mfa|one.?time|verification|code/.test(hint(i))));
+        const otpHint = /otp|totp|2fa|mfa|one.?time|verification|authenticat|token|code|à usage unique|a usage unique/;
+        const otpField = inputs.find((i) => i.type !== 'password' && !/email/.test(i.type || '') &&
+          (i.autocomplete === 'one-time-code' || otpHint.test(hint(i))));
+        // Code en cases séparées (une case par chiffre, maxlength=1) : chaque chiffre dans sa case.
+        const otpBoxes = otpField && otpField.maxLength === 1
+          ? inputs.filter((i) => i.maxLength === 1 && i.type !== 'password') : [];
         let user = inputs.find((i) => textLike(i) && /username|email/.test(i.autocomplete || ''));
         if (!user && pass) {
           const before = inputs.slice(0, inputs.indexOf(pass)).filter(textLike);
@@ -591,7 +598,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
         if (username && user && user !== otpField) { setValue(user, username); filled.push('identifiant'); }
         if (password && pass) { setValue(pass, password); filled.push('mot de passe'); }
-        if (totp && otpField && !pass) { setValue(otpField, totp); filled.push('code'); }
+        // Code à usage unique : aussi sur la page du mot de passe (Teleport, GitLab… demandent tout d'un coup).
+        if (totp && otpField && otpField !== user) {
+          if (otpBoxes.length >= totp.length) {
+            [...totp].forEach((digit, index) => setValue(otpBoxes[index], digit));
+          } else {
+            setValue(otpField, totp);
+          }
+          filled.push('code');
+        }
         return filled;
         """
         var arguments: [String: Any] = [:]
@@ -676,6 +691,11 @@ extension BrowserTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         store?.downloads.track(download)
+    }
+
+    /// Nouvelle page : la clé 1Password de l'ancienne disparaît (le script de la nouvelle la remettra si besoin).
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if autofillField != nil { autofillFocus(nil) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

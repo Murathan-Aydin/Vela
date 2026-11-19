@@ -54,6 +54,8 @@ private struct GeneralSettings: View {
                 Text("Les liens ouverts depuis les autres apps (Mail, Slack, Teams…) arrivent dans Vela, dans une petite "
                      + "fenêtre comme Little Arc : « Ouvrir dans Vela » l'envoie dans la fenêtre principale.")
             }
+            OnePasswordSection()
+            SiteNotificationsSection()
             Section {
                 LabeledContent("Importer depuis un navigateur") {
                     Button("Importer…") { store.showImport = true }
@@ -68,6 +70,65 @@ private struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { isDefault = DefaultBrowser.isVela }
+    }
+}
+
+/// Notifications des sites : ceux qu'on a autorisés ou refusés (la question est posée par le site).
+private struct SiteNotificationsSection: View {
+    @State private var decisions = WebNotifications.shared.decisions
+
+    var body: some View {
+        Section {
+            if decisions.isEmpty {
+                Text("Aucun site pour l'instant").foregroundStyle(.secondary)
+            }
+            ForEach(decisions.keys.sorted(), id: \.self) { origin in
+                HStack {
+                    Text(URL(string: origin)?.host ?? origin)
+                    Spacer()
+                    Text(decisions[origin] == true ? "Autorisé" : "Refusé")
+                        .foregroundStyle(decisions[origin] == true ? .green : .secondary)
+                    Button {
+                        WebNotifications.shared.forget(origin)
+                        decisions = WebNotifications.shared.decisions
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Oublier : le site redemandera")
+                }
+            }
+        } header: {
+            Text("Notifications des sites")
+        } footer: {
+            Text("Gmail, Google Chat… demandent la permission la première fois. Leurs notifications arrivent dans le "
+                 + "centre de notifications de macOS tant que le site est ouvert dans un onglet (il n'est alors pas "
+                 + "mis en veille). Un clic ouvre l'onglet.")
+        }
+        .onAppear { decisions = WebNotifications.shared.decisions }
+    }
+}
+
+/// 1Password : désactivé d'office, à activer si on l'utilise (sa ligne de commande `op` doit être installée).
+private struct OnePasswordSection: View {
+    @AppStorage(OnePassword.enabledKey) private var enabled = OnePassword.isEnabled
+
+    var body: some View {
+        Section {
+            Toggle("Remplir avec 1Password", isOn: $enabled)
+                .onChange(of: enabled) { if !enabled { OnePassword.shared.forget() } }
+            if enabled && OnePassword.executable == nil {
+                Label("Installe sa ligne de commande : brew install 1password-cli", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("1Password")
+        } footer: {
+            Text("Clé dans la barre d'adresse, suggestions dans les champs de connexion et ⇧⌘L : identifiant, mot de "
+                 + "passe et code à usage unique. À activer aussi dans 1Password : Réglages > Développeur > « Intégrer "
+                 + "à la CLI 1Password ». Touch ID est demandé une fois par lancement, au premier remplissage ; la "
+                 + "liste des identifiants (sans les mots de passe) est gardée sur ce Mac pour les suggestions.")
+        }
     }
 }
 
@@ -314,6 +375,7 @@ private struct AssistantSettingsForm: View {
     @AppStorage(Assistant.autoActKey) private var autoAct = true
     @AppStorage(LinkPreviewer.cloudKey) private var linkPreviewCloud = false
     @AppStorage(LinkPreviewer.delayKey) private var linkPreviewDelay = 1.5
+    @AppStorage(LinkPreviewer.everywhereKey) private var linkPreviewEverywhere = false
     @State private var key = ""
     @State private var checking = false
 
@@ -387,6 +449,10 @@ private struct AssistantSettingsForm: View {
             Section {
                 Toggle("Résumer un lien quand la souris reste dessus", isOn: $linkPreview)
                 if linkPreview {
+                    Picker("Où", selection: $linkPreviewEverywhere) {
+                        Text("Résultats de recherche (Google, Bing, DuckDuckGo…)").tag(false)
+                        Text("Sur tous les sites").tag(true)
+                    }
                     LabeledContent("Délai") {
                         HStack {
                             Slider(value: $linkPreviewDelay, in: 0.8...4, step: 0.1)
