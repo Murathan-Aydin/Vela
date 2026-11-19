@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct VelaApp: App {
@@ -83,6 +84,12 @@ private final class WindowStoreHolder: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Fermer la dernière fenêtre quitte l'app : rien ne tourne en arrière-plan.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    @MainActor
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Clic sur une notification d'un site : ouvre son onglet (WebNotifications).
+        UNUserNotificationCenter.current().delegate = WebNotifications.shared
+    }
 
     /// Ouvre une fenêtre du navigateur (fourni par la première fenêtre affichée).
     @MainActor static var openNewWindow: (() -> Void)?
