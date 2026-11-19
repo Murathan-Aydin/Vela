@@ -88,7 +88,7 @@ struct SelectionPopup: View {
             // ⌘C deux fois de suite : « Reformuler » s'ouvre directement (le premier ⌘C copie, comme d'habitude).
             if event.keyCode == 8, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                !event.isARepeat, ask.action == nil {
-                if ask.copiedTwice() {
+                if ask.copiedTwice(at: event.timestamp) {
                     expanded = true
                     ask.run(.rephrase, on: selection.text, tab: tab, store: store)
                     return true
@@ -405,16 +405,21 @@ final class SelectionAsk: ObservableObject {
         return (action?.title ?? "") + " : " + quoted
     }
 
-    /// ⌘C : vrai si c'est le second en moins d'une demi-seconde (raccourci « Reformuler »).
-    private var lastCopy: Date?
+    /// ⌘C : vrai si c'est un second appui en moins d'une demi-seconde (raccourci « Reformuler »).
+    /// WebKit renvoie à l'app la touche qu'il a reçue : le même appui passe deux fois, avec le même horodatage
+    /// (ou presque). Seuls deux appuis séparés d'au moins 80 ms comptent.
+    private var lastCopy: TimeInterval?
 
-    func copiedTwice() -> Bool {
-        let now = Date()
-        if let lastCopy, now.timeIntervalSince(lastCopy) < 0.5 {
-            self.lastCopy = nil
-            return true
+    func copiedTwice(at timestamp: TimeInterval) -> Bool {
+        if let lastCopy {
+            let gap = timestamp - lastCopy
+            if gap < 0.08 { return false }   // même appui, renvoyé par la page
+            if gap < 0.5 {
+                self.lastCopy = nil
+                return true
+            }
         }
-        lastCopy = now
+        lastCopy = timestamp
         return false
     }
 
