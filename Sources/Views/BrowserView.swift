@@ -82,8 +82,11 @@ struct BrowserView: View {
         }
         .coordinateSpace(name: Self.space)
         // Boutons de la fenêtre masqués tant qu'aucune barre ne les porte.
-        .background(WindowChromeObserver())
-        .onAppear { WindowButtons.shared.store = store }
+        .background(WindowChromeObserver(store: store))
+        .onAppear { if !store.isSecondary { WindowButtons.shared.store = store } }
+        // Titre de la fenêtre (masqué) : le nom de l'espace affiché. Le menu du Dock liste les fenêtres ainsi,
+        // comme dans Arc.
+        .navigationTitle(store.space.name)
         // Le contenu monte jusqu'en haut de la fenêtre, sous les feux (barre de titre masquée).
         .ignoresSafeArea()
         .frame(minWidth: 820, minHeight: 520)
@@ -127,9 +130,6 @@ struct BrowserView: View {
                 .environmentObject(store)
         }
         // Lien venu d'une autre app (Vela navigateur par défaut) : Little Vela, comme Little Arc.
-        .onOpenURL { url in
-            store.openExternal(url)
-        }
     }
 
     private var sidebarEdge: Edge { layout.onRight ? .trailing : .leading }

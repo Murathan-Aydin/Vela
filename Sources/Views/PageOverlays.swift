@@ -20,7 +20,10 @@ struct FindBar: View {
                 .onSubmit { store.findNext() }
                 .onExitCommand { store.hideFind() }
             if let count = store.findMatches, !store.findQuery.isEmpty {
-                Text(count == 0 ? "Aucun résultat" : count == 1 ? "1 résultat" : "\(count) résultats")
+                Text(count == 0 ? "Aucun résultat"
+                     : store.findIndex.map { index in "\(index + 1) sur \(count)" }
+                     ?? (count == 1 ? "1 résultat" : "\(count) résultats"))
+                    .monospacedDigit()
                     .font(.system(size: 11))
                     .foregroundStyle(count == 0 ? Color.red : Color.secondary)
                     .fixedSize()
@@ -236,8 +239,25 @@ struct ArchiveView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Onglets archivés")
-                .font(.headline)
+            Picker("", selection: $store.historyWindowShowsArchive) {
+                Text("Historique").tag(false)
+                Text("Onglets archivés").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 300)
+            .frame(maxWidth: .infinity)
+            if store.historyWindowShowsArchive {
+                archiveContent
+            } else {
+                HistoryContent()
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 580)
+    }
+
+    @ViewBuilder private var archiveContent: some View {
             Text(explanation)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -273,13 +293,119 @@ struct ArchiveView: View {
                 Button("Fermer") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
-        }
-        .padding(20)
-        .frame(width: 580, height: 540)
     }
 
     private func spaceName(_ id: UUID?) -> String? {
         store.spaces.first { s in s.id == id }?.name
+    }
+}
+
+/// Historique de la session affichée, groupé par jour, avec recherche (⌘Y).
+struct HistoryContent: View {
+    @EnvironmentObject private var store: BrowserStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var days: [(day: Date, entries: [HistoryEntry])] {
+        let entries = store.recentHistory(matching: query.trimmingCharacters(in: .whitespaces).lowercased())
+        let calendar = Calendar.current
+        var result: [(day: Date, entries: [HistoryEntry])] = []
+        for entry in entries.prefix(1_000) {
+            let day = calendar.startOfDay(for: entry.last)
+            if result.last?.day == day { result[result.count - 1].entries.append(entry) } else { result.append((day, [entry])) }
+        }
+        return result
+    }
+
+    var body: some View {
+        Text(store.space.profileID == nil ? "Pages visitées (session commune)."
+             : "Pages visitées dans la session de l'espace « \(store.space.name) ».")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        TextField("Rechercher dans l'historique (titre ou adresse)", text: $query)
+            .textFieldStyle(.roundedBorder)
+        let days = days
+        if days.isEmpty {
+            Text(query.isEmpty ? "Historique vide" : "Aucun résultat")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                ForEach(days, id: \.day) { group in
+                    Section(Self.title(of: group.day)) {
+                        ForEach(group.entries) { entry in
+                            PageHistoryRow(entry: entry)
+                                .contentShape(Rectangle())
+                                .onTapGesture { open(entry) }
+                                .contextMenu {
+                                    Button("Ouvrir") { open(entry) }
+                                    Button("Ouvrir dans un aperçu") {
+                                        store.showArchive = false
+                                        store.openPeek(entry.url)
+                                    }
+                                    Button("Copier l'adresse") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(entry.url.absoluteString, forType: .string)
+                                    }
+                                    Divider()
+                                    Button("Supprimer de l'historique") { store.removeFromHistory(entry) }
+                                }
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+        HStack {
+            Menu("Effacer…") {
+                Button("La dernière heure") { store.clearHistory(since: Date().addingTimeInterval(-3_600)) }
+                Button("Aujourd'hui") { store.clearHistory(since: Calendar.current.startOfDay(for: Date())) }
+                Button("Tout l'historique de cette session") { store.clearHistory(since: nil) }
+            }
+            .fixedSize()
+            Spacer()
+            Button("Fermer") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Ouvre la page : l'onglet existant si elle est déjà ouverte, sinon un nouvel onglet.
+    private func open(_ entry: HistoryEntry) {
+        store.showArchive = false
+        store.go(to: entry.url, mode: .newTab)
+    }
+
+    private static func title(of day: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Aujourd'hui" }
+        if calendar.isDateInYesterday(day) { return "Hier" }
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}
+
+struct PageHistoryRow: View {
+    let entry: HistoryEntry
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Favicon(url: entry.url, size: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title.isEmpty ? LinkStatus.display(entry.url) : entry.title)
+                    .lineLimit(1)
+                Text(entry.url.host ?? entry.url.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(entry.last, format: .dateTime.hour().minute())
+                if entry.visits > 1 { Text("\(entry.visits) visites") }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 }
 

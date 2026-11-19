@@ -31,20 +31,26 @@ enum LegacyMigration {
 
         if var old = defaults.persistentDomain(forName: oldID) {
             // Les extensions installées gardent le chemin de leur dossier : il a changé de nom.
-            if let data = old["extensions.installed"] as? Data,
-               var list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
-                for i in list.indices {
-                    if let path = list[i]["path"] as? String {
-                        list[i]["path"] = path.replacingOccurrences(of: "/Application Support/Nav/",
-                                                                    with: "/Application Support/Vela/")
-                    }
-                }
-                old["extensions.installed"] = try? JSONSerialization.data(withJSONObject: list)
+            if let data = old["extensions.installed"] as? Data, let moved = movingExtensionPaths(data) {
+                old["extensions.installed"] = moved
             }
             for (key, value) in old where !key.hasPrefix("NSWindow Frame") {
                 defaults.set(value, forKey: key)
             }
         }
         defaults.set(true, forKey: doneKey)
+    }
+
+    /// Liste des extensions installées (JSON) avec leurs dossiers passés de « Nav » à « Vela ».
+    /// nil : données illisibles (elles sont alors gardées telles quelles).
+    static func movingExtensionPaths(_ data: Data) -> Data? {
+        guard var list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
+        for i in list.indices {
+            if let path = list[i]["path"] as? String {
+                list[i]["path"] = path.replacingOccurrences(of: "/Application Support/Nav/",
+                                                            with: "/Application Support/Vela/")
+            }
+        }
+        return try? JSONSerialization.data(withJSONObject: list)
     }
 }

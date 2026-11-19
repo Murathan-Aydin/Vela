@@ -35,8 +35,13 @@ Pour l'avoir hors de Xcode : *Product > Archive*, ou copie `Vela.app` depuis le 
 | ⌘S | Mode compact : barre masquée, elle apparaît quand la souris touche le bord |
 | ⌥⌘S | Barre étendue / réduite aux icônes |
 | ⌃⌥← / ⌃⌥→ | Espace précédent / suivant (ou glisser à deux doigts sur la barre) |
-| ⌘F / ⌘G / ⇧⌘G | Rechercher dans la page / suivant / précédent |
+| ⌘F / ⌘G / ⇧⌘G | Rechercher dans la page (« 3 sur 12 ») / suivant / précédent |
+| ⌘J | Assistant IA (panneau à droite) |
+| ⌘C ⌘C | Sur un texte sélectionné : Reformuler directement |
+| ⌘N / ⇧⌘N | Nouvelle fenêtre / nouvelle fenêtre privée |
+| ⌃⇧= | Nouvel écran partagé |
 | ⌥-clic sur un lien | Aperçu flottant (Échap ou ⌘W pour fermer, ⌘↩ pour l'ouvrir en onglet) |
+| ⌘Y | Historique (par jour, avec recherche) |
 | ⇧⌘A | Onglets archivés |
 | ⇧⌘L | Remplir avec 1Password |
 | ⌘, | Réglages (veille, archivage, bloqueur) |
@@ -64,7 +69,20 @@ Sources/
   Commands.swift          raccourcis clavier
   Model/
     BrowserTab.swift      un onglet (WKWebView + veille + délégués WebKit)
-    BrowserStore.swift    espaces, onglets, historique, veille, sauvegarde
+    BrowserStore.swift    état du navigateur (propriétés), veille, sauvegarde ; le reste en extensions :
+    BrowserStore+Tabs.swift       onglets, épingles, favoris, glisser-déposer
+    BrowserStore+Spaces.swift     espaces et sessions séparées
+    BrowserStore+Split.swift      écran partagé (et dépôt d'un onglet sur la page)
+    BrowserStore+Peek.swift       aperçu flottant, aperçu au survol
+    BrowserStore+History.swift    archives et historique
+    BrowserStore+Page.swift       contrôles du site, 1Password, ⌘F
+    BrowserStore+CommandBar.swift barre ⌘T
+    BrowserStore+Import.swift     import depuis un autre navigateur
+    Assistant.swift       assistant IA (⌘J) : conversation, fournisseurs, surlignage
+    AssistantProviders.swift  Apple Intelligence, Ollama (installation), cloud (trousseau)
+    AssistantHistory.swift / AssistantUsage.swift  historique et usage, gardés sur le Mac
+    SelectionActions.swift / LinkPreview.swift / WebSearch.swift  sélection, survol des liens, recherche web
+    PageAgentPlan.swift / PageAgent.swift  agir sur la page (plan, exécution dans WebKit, tableaux en CSV)
     Omnibox.swift         « adresse ou recherche ? » + suggestions Google
     Persistence.swift     session et historique en JSON (~/Library/Application Support/Vela)
     Downloads.swift       téléchargements dans ~/Téléchargements
@@ -78,7 +96,13 @@ Sources/
     Favicons.swift        icônes des sites, lues sur la page et gardées en cache
   Views/
     BrowserView.swift     mise en page, carte de la page, page d'accueil
-    Sidebar.swift         barre latérale (Essentials, espace, épinglés, onglets, pied)
+    Sidebar.swift         barre latérale (en-tête, favoris, espace, épinglés)
+    SidebarRows.swift     lignes d'onglets, adresse, ← → ↻
+    SidebarFooter.swift   pied (téléchargements, espaces, « + »)
+    SidebarCollapsed.swift barre réduite aux icônes
+    SidebarDragDrop.swift glisser-déposer et aperçu au survol des onglets
+    AssistantPanel.swift / AssistantSetup.swift / AssistantUsageView.swift  panneau de l'assistant
+    SelectionPopup.swift / LinkPreviewCard.swift / LittleVela.swift / WindowButtons.swift
     SidebarChrome.swift   poignée de redimensionnement, geste entre espaces, édition d'un espace
     CommandBar.swift      barre ⌘T
     SiteTech.swift        technologies du site (comme Wappalyzer, à la demande)
@@ -88,6 +112,7 @@ Sources/
     ExtensionViews.swift  boutons des extensions et réglages Extensions
     Onboarding.swift      écran d'accueil et panneau d'import
     Components.swift      fond translucide, favicon, boutons
+Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration, BrowserImport, PageAgent
 ```
 
 ## La barre latérale (reprise de Zen Browser)
@@ -111,10 +136,26 @@ Sources/
 
 ## Repris d'Arc et Zen
 
-- **Aperçu flottant** (Peek d'Arc, Glance de Zen) : ⌥-clic sur un lien, ou clic droit > « Ouvrir dans un aperçu ».
-  La page s'ouvre dans une carte par-dessus ; « Ouvrir dans un onglet » la garde sans la recharger.
+- **Une seule barre** (Arc) : boutons de la fenêtre, ← → ↻ et adresse dans la barre latérale ; la page monte
+  jusqu'en haut. Barre masquée (⌘S) : elle flotte au survol du bord, avec les boutons de la fenêtre.
+- **Glisser-déposer** des onglets : réordonner, épingler, mettre en favori, changer d'espace, ou les déposer
+  sur la page pour un écran partagé.
+- **Aperçu de l'onglet au survol** (Zen) : miniature, titre et adresse dans une carte à côté de la barre.
+- **Écran partagé** (Arc) : ⌃⇧=, clic droit sur un onglet, 3e bouton de l'aperçu, ou glisser un onglet sur une
+  moitié de la page. Poignée pour les largeurs (double-clic : moitié-moitié), clic pour choisir la page active.
+- **Little Vela** (Little Arc) : un lien ouvert depuis une autre app arrive dans une petite fenêtre ;
+  « Ouvrir dans Vela » l'envoie dans la fenêtre principale sans la recharger (Réglages > Général).
+
+- **Aperçu flottant** (Peek d'Arc, Glance de Zen) : ⌥-clic sur un lien, clic droit > « Ouvrir dans un aperçu »,
+  ou un lien qui ouvre une nouvelle fenêtre depuis un favori ou un onglet épinglé. La carte surgit du point de
+  clic ; « Ouvrir dans un onglet » la garde sans la recharger, ou « écran partagé ».
 - **Archives** (Arc) : les onglets fermés, et ceux non épinglés pas ouverts depuis 24 h, vont dans les archives
   (⇧⌘A, ou menu « … » de l'espace). Ils apparaissent aussi dans ⌘T. Délai réglable (⌘,), ou jamais.
+- **Historique** (⌘Y) : pages visitées groupées par jour, recherche, effacer la dernière heure / aujourd'hui / tout.
+- **Onglets en double** : ouvrir une page déjà ouverte affiche son onglet ; menu de l'espace > « Fermer les
+  onglets en double ».
+- **Règles de liens** (Air Traffic Control d'Arc) : clic droit sur un onglet > « Toujours ouvrir github.com dans »,
+  ou Réglages > Onglets. Les liens de ce site venus d'autres apps s'ouvrent dans l'espace choisi.
 - **Session séparée par espace** (profils d'Arc) : menu « … » de l'espace > Session séparée (activée d'office
   pour les nouveaux espaces). Cookies, connexions et historique propres à l'espace, pour avoir par exemple
   deux comptes Google. Une icône 👤 à côté du nom le signale. Chaque espace a sa propre grille de favoris, dans sa session.
@@ -142,6 +183,28 @@ Sources/
   dans les apps : Vela la réactive.
 - **Adresse du lien survolé** en bas de la page, **⌘F**, et `window.prompt()` pris en charge.
 
+## L'assistant IA (⌘J)
+
+- **Où il tourne** (Réglages > Assistant, ou au premier ⌘J) : Apple Intelligence (sur le Mac, rien à installer),
+  Ollama (installé en un clic, modèle choisi selon la mémoire du Mac), un serveur à toi (vLLM, LM Studio…), ou
+  un service cloud avec ta clé d'API rangée dans le trousseau : Claude, ChatGPT, Gemini, Mistral, OpenRouter.
+- **Panneau à droite** : il lit la page ouverte (« Cet onglet ») et d'autres onglets cités avec @ ; raccourcis
+  Résumer, Traduire, Extraire un tableau ; **surligner dans la page** les éléments de sa réponse.
+- **Recherche web** (pastille 🌐, ou « cherche… » dans la question) : DuckDuckGo, lecture des 3 premières pages,
+  sources citées [1], [2] et cliquables.
+- **Texte sélectionné** : barre Expliquer · Résumer · Traduire · Reformuler · Demander, réponse dans une bulle,
+  « Continuer dans le chat ». **Mes actions** (Réglages > Assistant) : tes propres boutons, nom + consigne.
+- **Point sur l'espace** (/espace, « résume mes onglets ») : les 12 onglets les plus récents lus ensemble ; un
+  onglet en veille est lu en version publique.
+- **Résumé des liens au survol** : la souris reste sur un lien, une carte résume la page visée (sans tes cookies ;
+  désactivé d'office avec un assistant cloud).
+- **Agir sur la page** (« remplis… », « saisis… », « clique… », « coche… », ou /remplir) : l'assistant remplit,
+  choisit, coche et clique tout de suite ; seuls les clics qui engagent (envoyer, payer, supprimer) attendent ton
+  accord. Les champs mot de passe et carte bancaire ne sont jamais lus ni remplis.
+- **Commandes « / »** : /remplir, /chercher, /resumer, /espace, /traduire, /tableau, /page (sinon l'intention est devinée).
+- **Tableaux → CSV** : les tableaux de la page, copiés ou enregistrés en CSV (exact, sans passer par le modèle).
+- **Historique** des conversations et **usage** (tokens, contexte, coût estimé pour Claude), gardés sur le Mac.
+
 ## La batterie
 
 - **Bloqueur de pubs et de pisteurs** intégré à WebKit (liste de Peter Lowe, environ 3 500 domaines, mise à jour
@@ -153,6 +216,9 @@ Sources/
   Son titre devient gris ; au clic, la page revient avec son historique ← → (gardé aussi entre deux lancements).
   Un onglet qui joue une vidéo ou de la musique, ou qui utilise la caméra ou le micro, n'est pas mis en veille.
 - Le délai se règle dans les Réglages (⌘,).
+- Comme Safari : quand macOS manque de mémoire, tous les onglets cachés passent en veille sans attendre.
+- Les onglets cachés ne sont plus dessinés (WebKit suspend leur rendu et ralentit leurs minuteurs).
+- Réglages > Apparence > « Effets de transparence » : fonds unis au lieu des flous, moins de travail pour le GPU.
 
 ## À savoir
 
@@ -165,9 +231,9 @@ Sources/
 
 ## Idées pour la suite
 
-- Glisser-déposer pour réordonner les onglets
-- Aperçu de l'onglet au survol (comme Zen)
-- Mode « une seule barre » : l'adresse dans la barre latérale
-- Écran partagé (deux pages côte à côte)
-- « Little Arc » : une petite fenêtre pour les liens ouverts depuis d'autres apps
-- Interroger ton LLM local depuis la barre de commande
+- Écran de consommation : mémoire et CPU par onglet
+
+## Pour tester
+
+Sur le Bureau : **Réinitialiser Vela.command** remet Vela à zéro (tout est mis de côté dans
+~/Library/Application Support/Vela-sauvegardes/), **Restaurer Vela.command** remet une sauvegarde en place.

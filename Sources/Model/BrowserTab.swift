@@ -236,11 +236,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: - Cycle de vie
 
     /// Crée la WKWebView si besoin (premier affichage ou réveil après la veille).
+    /// Navigation privée (PrivateWindow) : session en mémoire seulement, rien d'enregistré.
+    var privateDataStore: WKWebsiteDataStore?
+    var isPrivate: Bool { privateDataStore != nil }
+
     @discardableResult
     func ensureWebView() -> WKWebView? {
         if let webView { return webView }
         guard let url else { return nil }
-        let dataStore = store?.dataStore(for: self) ?? .default()
+        let dataStore = privateDataStore ?? store?.dataStore(for: self) ?? .default()
         // Page d'une extension : elle doit s'ouvrir avec la configuration de son extension.
         let configuration = ExtensionManager.shared.configuration(forExtensionPage: url)
             ?? WebConfig.make(dataStore: dataStore)
@@ -298,12 +302,27 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         selectionPinned = pinned
     }
 
+    /// Position exacte d'une sélection faite dans une page intégrée (voir SelectionActions).
+    func placeSelection(rect: CGRect, end: CGRect) {
+        guard selection != nil else { return }
+        selection?.rect = rect
+        selection?.end = end
+    }
+
+    func placeSelection(positionID: String?) {
+        selection?.positionID = positionID
+    }
+
     func updateSelection(_ new: SelectionActions.Selection?, force: Bool = false) {
         if selectionPinned && !force { return }
         if force { selectionPinned = false }
         // Même passage, page défilée : on garde l'identifiant (la carte ouverte reste ouverte et suit le texte).
         if let new, let current = selection, current.text == new.text {
-            if current.rect != new.rect { selection?.rect = new.rect }
+            if current.rect != new.rect || current.end != new.end {
+                selection?.rect = new.rect
+                selection?.end = new.end
+            }
+            selection?.positionID = new.positionID
             return
         }
         if selection != new { selection = new }
@@ -378,9 +397,35 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     // MARK: - Rechercher dans la page
 
+    /// Recherche de WebKit, celle de Safari (`_findString:options:maxCount:`) : elle donne le nombre d'occurrences
+    /// ET la position de celle qui est sélectionnée, sur le même ensemble (texte caché exclu, cadres compris).
+    /// Le compte en JavaScript sur innerText pouvait différer de la navigation.
+    private static let findSelector = NSSelectorFromString("_findString:options:maxCount:")
+    private static var hasWebKitFind: Bool {
+        WKWebView.instancesRespond(to: findSelector)
+            && WKWebView.instancesRespond(to: NSSelectorFromString("_setFindDelegate:"))
+    }
+    private lazy var findDelegate = FindDelegate(tab: self)
+
+    /// Résultat de WebKit : `index` à partir de 0 (nil : aucune occurrence).
+    fileprivate func findResult(count: Int, index: Int?) {
+        store?.setFindResult(count: count, index: index)
+    }
+
     /// Sélectionne l'occurrence suivante (ou précédente) et fait défiler la page jusqu'à elle.
+    /// Avec la recherche de WebKit, le nombre et la position arrivent ensuite par `findResult`.
     func find(_ text: String, backwards: Bool = false, completion: @escaping (Bool) -> Void) {
         guard let wv = webView, !text.isEmpty else { return completion(false) }
+        if Self.hasWebKitFind {
+            wv.perform(NSSelectorFromString("_setFindDelegate:"), with: findDelegate)
+            // Insensible à la casse, recommence au début, indicateur jaune, position de l'occurrence.
+            var options: UInt = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 9)
+            if backwards { options |= 1 << 3 }
+            typealias Find = @convention(c) (AnyObject, Selector, NSString, UInt, UInt) -> Void
+            let implementation = unsafeBitCast(wv.method(for: Self.findSelector), to: Find.self)
+            implementation(wv, Self.findSelector, text as NSString, options, 1_000)
+            return completion(true)
+        }
         let config = WKFindConfiguration()
         config.backwards = backwards
         config.caseSensitive = false
@@ -388,7 +433,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         wv.find(text, configuration: config) { result in completion(result.matchFound) }
     }
 
-    /// Nombre d'occurrences dans le texte visible de la page.
+    /// Nombre d'occurrences dans le texte visible de la page (secours, si la recherche de WebKit n'est pas là).
     func countMatches(_ text: String) async -> Int {
         guard let wv = webView, !text.isEmpty else { return 0 }
         let script = """
@@ -602,7 +647,7 @@ extension BrowserTab: WKNavigationDelegate {
         // ⌥-clic → aperçu flottant (Peek d'Arc, Glance de Zen), au lieu du téléchargement de Safari
         if navigationAction.navigationType == .linkActivated,
            navigationAction.modifierFlags.contains(.option) {
-            store?.openPeek(url)
+            if isPrivate, let store { PrivateWindow.open(url, store: store) } else { store?.openPeek(url) }
             decisionHandler(.cancel)
             return
         }
@@ -610,7 +655,8 @@ extension BrowserTab: WKNavigationDelegate {
         // ⌘-clic ou clic molette → nouvel onglet en arrière-plan
         if navigationAction.navigationType == .linkActivated,
            navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2 {
-            store?.openTab(url: url, select: false)
+            // Page privée : le lien reste privé (nouvelle fenêtre privée), il n'arrive pas dans la session normale.
+            if isPrivate, let store { PrivateWindow.open(url, store: store) } else { store?.openTab(url: url, select: false) }
             decisionHandler(.cancel)
             return
         }
@@ -633,6 +679,8 @@ extension BrowserTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Navigation privée : ni historique, ni icônes enregistrées, ni extensions.
+        guard !isPrivate else { return }
         if let url = webView.url {
             store?.recordVisit(url: url, title: webView.title ?? "", from: self)
         }
@@ -655,10 +703,12 @@ extension BrowserTab: WKUIDelegate {
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        store?.openPopup(configuration: configuration, from: self)
+        if isPrivate, let store { return PrivateWindow.openPopup(configuration: configuration, store: store) }
+        return store?.openPopup(configuration: configuration, from: self)
     }
 
     func webViewDidClose(_ webView: WKWebView) {
+        if isPrivate { webView.window?.close(); return }
         store?.close(self)
     }
 
@@ -726,5 +776,29 @@ extension BrowserTab: WKUIDelegate {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Annuler")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+}
+
+/// Reçoit les résultats de la recherche de WebKit (`_WKFindDelegate`) et les transmet à l'onglet.
+private final class FindDelegate: NSObject {
+    weak var tab: BrowserTab?
+
+    init(tab: BrowserTab) {
+        self.tab = tab
+    }
+
+    @objc(_webView:didFindMatches:forString:withMatchIndex:)
+    func didFind(_ webView: WKWebView, matches: UInt, string: String, matchIndex: Int) {
+        MainActor.assumeIsolated { tab?.findResult(count: Int(matches), index: matchIndex >= 0 ? matchIndex : nil) }
+    }
+
+    @objc(_webView:didCountMatches:forString:)
+    func didCount(_ webView: WKWebView, matches: UInt, string: String) {
+        MainActor.assumeIsolated { tab?.findResult(count: Int(matches), index: nil) }
+    }
+
+    @objc(_webView:didFailToFindString:)
+    func didFail(_ webView: WKWebView, string: String) {
+        MainActor.assumeIsolated { tab?.findResult(count: 0, index: nil) }
     }
 }
