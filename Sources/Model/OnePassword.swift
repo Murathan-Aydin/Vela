@@ -13,13 +13,28 @@ import Foundation
 final class OnePassword: ObservableObject {
     static let shared = OnePassword()
 
-    struct Account: Identifiable, Hashable {
+    /// Réglages > Général > 1Password. Désactivé pour une nouvelle installation ; activé d'office pour qui s'en
+    /// servait déjà (un identifiant déjà utilisé sur un site).
+    static let enabledKey = "onepassword.enabled"
+
+    static var isEnabled: Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: enabledKey) == nil {
+            let alreadyUsed = defaults.dictionaryRepresentation().keys.contains { key in
+                key.hasPrefix("onepassword.lastUsed.")
+            }
+            defaults.set(alreadyUsed, forKey: enabledKey)
+        }
+        return defaults.bool(forKey: enabledKey)
+    }
+
+    struct Account: Identifiable, Hashable, Codable {
         var id: String          // account_uuid
         var url: String
         var email: String
     }
 
-    struct Item: Identifiable, Hashable {
+    struct Item: Identifiable, Hashable, Codable {
         var id: String
         var title: String
         var username: String
@@ -80,8 +95,60 @@ final class OnePassword: ObservableObject {
         return accounts
     }
 
+    // MARK: - Liste gardée sur le Mac
+
+    /// Liste des identifiants (titre, nom d'utilisateur, adresses, jamais de mot de passe) gardée entre deux
+    /// lancements : les suggestions s'affichent sans demander Touch ID. 1Password n'est appelé (et Touch ID
+    /// demandé) qu'au moment de remplir, puis la liste est mise à jour.
+    private struct Index: Codable {
+        var items: [Item]
+        var date: Date
+    }
+
+    nonisolated private static var indexURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Vela/1password-index.json")
+    }
+
+    /// Autorisé par Touch ID depuis le lancement : la liste peut être relue sans nouvelle demande.
+    private var authorizedThisSession = false
+
+    private func savedIndex() -> [Item]? {
+        guard let data = try? Data(contentsOf: Self.indexURL),
+              let index = try? JSONDecoder().decode(Index.self, from: data),
+              Date().timeIntervalSince(index.date) < 30 * 86_400 else { return nil }
+        return index.items
+    }
+
+    private func saveIndex(_ items: [Item]) {
+        let url = Self.indexURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(Index(items: items, date: Date())) else { return }
+        try? data.write(to: url, options: [.atomic])
+        // Lisible par toi seul.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// 1Password désactivé dans les Réglages : la liste gardée est effacée.
+    func forget() {
+        try? FileManager.default.removeItem(at: Self.indexURL)
+        cache = [:]
+        accountsCache = nil
+        authorizedThisSession = false
+        recent = [:]
+    }
+
     /// Identifiants (catégorie « Login ») de tous les comptes. Gardés 5 minutes en mémoire.
+    /// Avant la première autorisation du lancement : la liste gardée sur le Mac, sans Touch ID.
     func allItems(refresh: Bool = false) async throws -> [Item] {
+        if !refresh, !authorizedThisSession, cache.isEmpty, let saved = savedIndex() { return saved }
+        let items = try await fetchAllItems(refresh: refresh)
+        authorizedThisSession = true
+        saveIndex(items)
+        return items
+    }
+
+    private func fetchAllItems(refresh: Bool) async throws -> [Item] {
         var result: [Item] = []
         for account in try await accounts() {
             if !refresh, let cached = cache[account.id], Date().timeIntervalSince(cached.date) < 60 {
@@ -170,6 +237,11 @@ final class OnePassword: ObservableObject {
             throw Failure.command("Réponse de 1Password illisible.")
         }
         var credentials = Credentials()
+        // Touch ID vient d'être accepté : on en profite pour remettre la liste à jour, sans nouvelle demande.
+        if !authorizedThisSession {
+            authorizedThisSession = true
+            Task { [weak self] in _ = try? await self?.allItems(refresh: true) }
+        }
         for field in json["fields"] as? [[String: Any]] ?? [] {
             let purpose = field["purpose"] as? String
             let type = field["type"] as? String

@@ -60,6 +60,9 @@ extension BrowserStore {
     /// sinon, ouvre le panneau 1Password.
     func onePasswordShortcut() {
         guard let tab = activeTab else { return }
+        guard OnePassword.isEnabled else {
+            return show(toast: "1Password est désactivé : Réglages > Général > 1Password")
+        }
         if let item = OnePassword.shared.recentItem(tab: tab.id, url: tab.url) {
             Task { await fill(with: item) }
         } else {

@@ -54,6 +54,7 @@ private struct GeneralSettings: View {
                 Text("Les liens ouverts depuis les autres apps (Mail, Slack, Teams…) arrivent dans Vela, dans une petite "
                      + "fenêtre comme Little Arc : « Ouvrir dans Vela » l'envoie dans la fenêtre principale.")
             }
+            OnePasswordSection()
             Section {
                 LabeledContent("Importer depuis un navigateur") {
                     Button("Importer…") { store.showImport = true }
@@ -68,6 +69,29 @@ private struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .onAppear { isDefault = DefaultBrowser.isVela }
+    }
+}
+
+/// 1Password : désactivé d'office, à activer si on l'utilise (sa ligne de commande `op` doit être installée).
+private struct OnePasswordSection: View {
+    @AppStorage(OnePassword.enabledKey) private var enabled = OnePassword.isEnabled
+
+    var body: some View {
+        Section {
+            Toggle("Remplir avec 1Password", isOn: $enabled)
+                .onChange(of: enabled) { if !enabled { OnePassword.shared.forget() } }
+            if enabled && OnePassword.executable == nil {
+                Label("Installe sa ligne de commande : brew install 1password-cli", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("1Password")
+        } footer: {
+            Text("Clé dans la barre d'adresse, suggestions dans les champs de connexion et ⇧⌘L : identifiant, mot de "
+                 + "passe et code à usage unique. À activer aussi dans 1Password : Réglages > Développeur > « Intégrer "
+                 + "à la CLI 1Password ». Touch ID est demandé une fois par lancement, au premier remplissage ; la "
+                 + "liste des identifiants (sans les mots de passe) est gardée sur ce Mac pour les suggestions.")
+        }
     }
 }
 
