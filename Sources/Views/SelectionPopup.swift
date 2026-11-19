@@ -97,10 +97,14 @@ struct SelectionPopup: View {
             }
             // Échap : la barre d'adresse et la recherche dans la page passent d'abord.
             guard event.keyCode == 53, store.commandBar == nil, !store.findVisible else { return false }
-            let cardOpen = ask.action != nil
+            // Bulle ouverte : elle se ferme, le passage reste sélectionné (⌘C ⌘C la rouvre). Sinon tout se ferme.
+            if ask.action != nil {
+                closeCard()
+                return true
+            }
             ask.cancel()
             tab.updateSelection(nil, force: true)
-            return cardOpen   // simple barre : la page reçoit aussi Échap (fermer sa propre fenêtre)
+            return false   // simple barre : la page reçoit aussi Échap (fermer sa propre fenêtre)
         })
     }
 
@@ -108,9 +112,15 @@ struct SelectionPopup: View {
     private var cardShown: Binding<Bool> {
         Binding(get: { ask.action != nil }, set: { shown in
             guard !shown else { return }
-            ask.cancel()
-            tab.updateSelection(nil, force: true)
+            closeCard()
         })
+    }
+
+    /// Ferme la bulle sans oublier la sélection : le texte est toujours sélectionné dans la page, l'icône ✦ et
+    /// ⌘C ⌘C restent disponibles sans tout resélectionner.
+    private func closeCard() {
+        ask.dismiss()
+        expanded = false
     }
 
     private func clamp(_ x: CGFloat, _ width: CGFloat, in total: CGFloat) -> CGFloat {
@@ -203,8 +213,7 @@ struct SelectionPopup: View {
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Button {
-                    ask.cancel()
-                    tab.updateSelection(nil, force: true)
+                    closeCard()
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 20, height: 20)
                 }
@@ -436,6 +445,17 @@ final class SelectionAsk: ObservableObject {
     func cancel() {
         task?.cancel()
         task = nil
+    }
+
+    /// Bulle fermée : plus d'action en cours, prête pour la suivante sur le même passage.
+    func dismiss() {
+        cancel()
+        action = nil
+        question = nil
+        answer = ""
+        draft = ""
+        busy = false
+        failed = false
     }
 
     private func start(_ instruction: String, text: String, tab: BrowserTab, store: BrowserStore) {
