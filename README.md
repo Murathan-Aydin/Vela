@@ -37,6 +37,8 @@ Pour l'avoir hors de Xcode : *Product > Archive*, ou copie `Vela.app` depuis le 
 | ⌃⌥← / ⌃⌥→ | Espace précédent / suivant (ou glisser à deux doigts sur la barre) |
 | ⌘F / ⌘G / ⇧⌘G | Rechercher dans la page (« 3 sur 12 ») / suivant / précédent |
 | ⌘J | Assistant IA (panneau à droite) |
+| ⌘C ⌘C | Sur un texte sélectionné : Reformuler directement |
+| ⌘N / ⇧⌘N | Nouvelle fenêtre / nouvelle fenêtre privée |
 | ⌃⇧= | Nouvel écran partagé |
 | ⌥-clic sur un lien | Aperçu flottant (Échap ou ⌘W pour fermer, ⌘↩ pour l'ouvrir en onglet) |
 | ⌘Y | Historique (par jour, avec recherche) |

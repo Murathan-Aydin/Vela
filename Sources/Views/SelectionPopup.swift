@@ -85,6 +85,16 @@ struct SelectionPopup: View {
             ask.cancel()   // bulle disparue (autre onglet…) : la réponse en cours n'est plus attendue
         }
         .background(KeyMonitor { event in
+            // ⌘C deux fois de suite : « Reformuler » s'ouvre directement (le premier ⌘C copie, comme d'habitude).
+            if event.keyCode == 8, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               !event.isARepeat, ask.action == nil {
+                if ask.copiedTwice() {
+                    expanded = true
+                    ask.run(.rephrase, on: selection.text, tab: tab, store: store)
+                    return true
+                }
+                return false
+            }
             // Échap : la barre d'adresse et la recherche dans la page passent d'abord.
             guard event.keyCode == 53, store.commandBar == nil, !store.findVisible else { return false }
             let cardOpen = ask.action != nil
@@ -393,6 +403,19 @@ final class SelectionAsk: ObservableObject {
         let quoted = "« \(text.prefix(500)) »"
         if let question { return quoted + "\n\n" + question }
         return (action?.title ?? "") + " : " + quoted
+    }
+
+    /// ⌘C : vrai si c'est le second en moins d'une demi-seconde (raccourci « Reformuler »).
+    private var lastCopy: Date?
+
+    func copiedTwice() -> Bool {
+        let now = Date()
+        if let lastCopy, now.timeIntervalSince(lastCopy) < 0.5 {
+            self.lastCopy = nil
+            return true
+        }
+        lastCopy = now
+        return false
     }
 
     /// Texte à insérer : sans les guillemets dont le modèle entoure parfois sa réponse.
