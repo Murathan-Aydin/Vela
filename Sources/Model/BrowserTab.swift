@@ -693,6 +693,11 @@ extension BrowserTab: WKNavigationDelegate {
         store?.downloads.track(download)
     }
 
+    /// Nouvelle page : la clé 1Password de l'ancienne disparaît (le script de la nouvelle la remettra si besoin).
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if autofillField != nil { autofillFocus(nil) }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // Navigation privée : ni historique, ni icônes enregistrées, ni extensions.
         guard !isPrivate else { return }
