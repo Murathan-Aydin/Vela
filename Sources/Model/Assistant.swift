@@ -23,9 +23,11 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
     var webSources: [WebSource] = []
     /// Actions proposées sur la page (remplir, cocher, cliquer…), à confirmer avant exécution.
     var plan: PageActionPlan?
+    /// Page affichée quand la question a été posée : l'échange n'est rappelé au modèle que sur cette même page.
+    var page: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources, plan
+        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources, plan, page
     }
 
     init(role: Role, text: String, sources: [String] = []) {
@@ -42,6 +44,7 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
         sources = try container.decodeIfPresent([String].self, forKey: .sources) ?? []
         duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration)
         failed = try container.decodeIfPresent(Bool.self, forKey: .failed) ?? false
+        page = try container.decodeIfPresent(String.self, forKey: .page)
         highlighted = try container.decodeIfPresent(Int.self, forKey: .highlighted)
         readsCurrentPage = try container.decodeIfPresent(Bool.self, forKey: .readsCurrentPage) ?? false
         webSources = try container.decodeIfPresent([WebSource].self, forKey: .webSources) ?? []
@@ -316,7 +319,9 @@ final class Assistant: ObservableObject {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty, !isBusy else { return }
         draft = ""
-        messages.append(AssistantMessage(role: .user, text: typed))
+        var asked = AssistantMessage(role: .user, text: typed)
+        asked.page = store.activeTab?.url?.absoluteString
+        messages.append(asked)
         var question = typed
         let command = AssistantCommand.parse(typed)
         if let command {
@@ -497,11 +502,16 @@ final class Assistant: ObservableObject {
             "content": developer ? Self.developerPrompt : """
                 Tu es l'assistant du navigateur Vela. Réponds en français, de façon concise, en t'appuyant sur le \
                 contenu des onglets et des résultats web fournis quand il y en a. Cite les résultats web avec leur \
-                numéro entre crochets, comme [1]. Si l'information n'y est pas, dis-le.
+                numéro entre crochets, comme [1]. Si l'information n'y est pas, dis-le. Réponds toujours d'après le \
+                contenu des onglets fourni avec la question, même si les messages précédents parlaient d'une autre page.
                 """
         ]]
-        // Historique de la conversation (sans le contenu des pages, relu à chaque question).
-        for message in messages.dropLast() where !message.failed {
+        // Historique de la conversation (sans le contenu des pages, relu à chaque question). Seuls les échanges
+        // faits sur la page affichée : sinon un petit modèle répète sa réponse sur l'ancienne page (« le stage… »
+        // alors qu'on est passé sur un autre site).
+        let here = current?.url?.absoluteString
+        for message in messages.dropLast() where !message.failed
+            && (!readsCurrentPage || message.page == here) {
             payload.append(["role": message.role == .user ? "user" : "assistant", "content": message.text])
         }
         let pages = context.isEmpty ? "" : "Contenu des onglets :\n\n" + context.joined(separator: "\n\n") + "\n\n"
@@ -510,6 +520,7 @@ final class Assistant: ObservableObject {
         status = "Réflexion…"
         var reply = AssistantMessage(role: .assistant, text: "", sources: sources)
         reply.readsCurrentPage = readsCurrentPage
+        reply.page = here
         reply.webSources = found
         messages.append(reply)
         do {
