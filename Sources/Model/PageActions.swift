@@ -262,6 +262,7 @@ extension VelaWebView {
             ask("Liste les points clés de cette page, puis ce qu'il y a à faire (dates, demandes, décisions).")
         }.item)
         submenu.addItem(MenuAction(title: "Point sur tous les onglets de l'espace") { ask("/espace") }.item)
+        submenu.addItem(MenuAction(title: "Analyse technique du site (polices, couleurs, code…)") { ask("/dev") }.item)
         submenu.addItem(MenuAction(title: "Copier le tableau de la page en CSV") { ask("/tableau") }.item)
         submenu.addItem(.separator())
         submenu.addItem(MenuAction(title: "Poser une question sur la page…") { [weak owner] in
