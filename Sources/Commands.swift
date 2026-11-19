@@ -3,18 +3,29 @@ import SwiftUI
 
 /// Raccourcis clavier, calqués sur Arc.
 struct BrowserCommands: Commands {
-    let store: BrowserStore
+    let primary: BrowserStore
+    /// Fenêtre au premier plan : chaque fenêtre a ses onglets (⌘T, ⌘W… agissent sur elle).
+    @FocusedObject private var focused: BrowserStore?
+    @Environment(\.openWindow) private var openWindow
+    private var store: BrowserStore { focused ?? primary }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button("Nouvelle fenêtre") { openWindow(id: "browser") }
+                .keyboardShortcut("n")
             Button("Nouvel onglet") { store.openCommandBar(.newTab) }
                 .keyboardShortcut("t")
+            Button("Nouvelle fenêtre privée") { PrivateWindow.open(store: store) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Rouvrir l'onglet fermé") { store.reopenClosed() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Modifier l'adresse…") { store.openCommandBar(.editCurrent) }
                 .keyboardShortcut("l")
-            Button("Onglets archivés…") { store.showArchive = true }
+            Button("Historique…") { store.showHistoryWindow(archive: false) }
+                .keyboardShortcut("y")
+            Button("Onglets archivés…") { store.showHistoryWindow(archive: true) }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
+            Button("Fermer les onglets en double") { store.closeDuplicateTabs() }
             Button("Importer depuis un navigateur…") { store.showImport = true }
             Button("Écran d'accueil…") { store.showOnboarding = true }
             Divider()

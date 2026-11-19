@@ -24,6 +24,10 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+    # ⌘U lance les tests de VelaTests.
+    scheme:
+      testTargets:
+        - VelaTests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fr.madev.vela
@@ -58,3 +62,24 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: Web site URL
             CFBundleURLSchemes: [http, https]
+
+  # Tests (Swift Testing) des parties sans interface : ⌘U ou `xcodebuild test`.
+  # Pas d'app hôte : les fichiers testés sont compilés dans la cible. Lancer Vela pendant les tests chargerait
+  # (et pourrait réécrire) ta vraie session, puisque l'app de test aurait le même identifiant.
+  VelaTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+      - path: Sources/Model/Omnibox.swift
+      - path: Sources/Model/Persistence.swift
+      - path: Sources/Model/Migration.swift
+      - path: Sources/Model/BrowserImport.swift
+      - path: Sources/Model/PageAgentPlan.swift
+      - path: Sources/Model/LinkRules.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.madev.vela.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"

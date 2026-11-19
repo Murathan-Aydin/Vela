@@ -14,26 +14,35 @@ struct OmniItem: Identifiable {
     let subtitle: String?
     var favicon: URL? = nil
 
+    // Sous-titres : d'où vient la proposition, puis l'adresse complète (sans « https:// »).
+
     @MainActor
     static func tab(_ tab: BrowserTab) -> OmniItem {
         OmniItem(id: "t:\(tab.id)", kind: .switchTo(tab), icon: "square.on.square",
-                 title: tab.displayTitle, subtitle: tab.url?.host, favicon: tab.url)
+                 title: tab.displayTitle, subtitle: source("Onglet ouvert", tab.url), favicon: tab.url)
     }
 
     static func history(_ entry: HistoryEntry) -> OmniItem {
         OmniItem(id: "h:\(entry.url.absoluteString)", kind: .go(entry.url), icon: "clock",
                  title: entry.title.isEmpty ? entry.url.absoluteString : entry.title,
-                 subtitle: entry.url.host, favicon: entry.url)
+                 subtitle: source("Historique", entry.url), favicon: entry.url)
     }
 
     static func archived(_ item: ArchivedTab) -> OmniItem {
         OmniItem(id: "a:\(item.id)", kind: .go(item.url), icon: "archivebox",
                  title: item.title.isEmpty ? item.url.absoluteString : item.title,
-                 subtitle: "Archivé · \(item.url.host ?? "")", favicon: item.url)
+                 subtitle: source("Archive", item.url), favicon: item.url)
     }
 
     static func suggestion(_ text: String) -> OmniItem {
-        OmniItem(id: "s:\(text)", kind: .search(text), icon: "magnifyingglass", title: text, subtitle: nil)
+        OmniItem(id: "s:\(text)", kind: .search(text), icon: "magnifyingglass", title: text,
+                 subtitle: "Suggestion Google")
+    }
+
+    /// « Historique · github.com/madev/Vela/pulls »
+    private static func source(_ label: String, _ url: URL?) -> String {
+        guard let url else { return label }
+        return label + " · " + LinkStatus.display(url)
     }
 }
 
@@ -207,6 +216,7 @@ struct OmniRow: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
             Spacer()

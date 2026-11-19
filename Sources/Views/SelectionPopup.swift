@@ -8,6 +8,10 @@ struct SelectionPopup: View {
     @ObservedObject var tab: BrowserTab
     let selection: SelectionActions.Selection
     @StateObject private var ask = SelectionAsk()
+    @AppStorage(CustomSelectionAction.key) private var customData = Data()
+    @AppStorage(SelectionActions.compactKey) private var compact = true
+    /// Icône ✦ cliquée : la barre complète s'ouvre à sa place.
+    @State private var expanded = false
     @FocusState private var questionFocused: Bool
 
     private static let barHeight: CGFloat = 32
@@ -21,7 +25,31 @@ struct SelectionPopup: View {
                 // Repère invisible en haut à gauche de la page : les guides d'alignement ci-dessous placent la barre
                 // et la carte par rapport à lui. Sans lui, la vue est seule dans la pile et reste collée en haut à gauche.
                 Color.clear.frame(width: 0, height: 0)
-                if ask.action == nil {
+                if ask.action == nil && compact && !expanded {
+                    // Juste l'icône, à droite de la fin du passage : la page garde ses propres outils
+                    // (barre de mise en forme de Gmail…) et rien ne masque le texte.
+                    let end = selection.end
+                    sparkle
+                        .alignmentGuide(.leading) { size in
+                            -clamp(end.maxX + 10, size.width, in: geo.size.width)
+                        }
+                        .alignmentGuide(.top) { size in
+                            -min(max(Self.margin, end.midY - size.height / 2), geo.size.height - size.height - Self.margin)
+                        }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else if ask.action == nil && compact {
+                    // Ouverte depuis l'icône : la barre part de l'icône, sur la même ligne.
+                    let end = selection.end
+                    bar
+                        .fixedSize()
+                        .alignmentGuide(.leading) { size in
+                            -clamp(end.maxX + 10, size.width, in: geo.size.width)
+                        }
+                        .alignmentGuide(.top) { size in
+                            -min(max(Self.margin, end.midY - size.height / 2), geo.size.height - size.height - Self.margin)
+                        }
+                        .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
+                } else if ask.action == nil {
                     bar
                         .fixedSize()
                         .alignmentGuide(.leading) { size in
@@ -49,14 +77,30 @@ struct SelectionPopup: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .animation(.spring(duration: 0.25), value: ask.action)
+        .animation(.spring(duration: 0.25), value: expanded)
         // Bulle ouverte : la page ne la ferme plus en perdant sa sélection (le champ de saisie prend la main).
         .onChange(of: ask.action) { tab.pinSelection(ask.action != nil) }
-        .onDisappear { tab.pinSelection(false) }
+        .onDisappear {
+            tab.pinSelection(false)
+            ask.cancel()   // bulle disparue (autre onglet…) : la réponse en cours n'est plus attendue
+        }
         .background(KeyMonitor { event in
-            guard event.keyCode == 53 else { return false }   // Échap
+            // ⌘C deux fois de suite : « Reformuler » s'ouvre directement (le premier ⌘C copie, comme d'habitude).
+            if event.keyCode == 8, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               !event.isARepeat, ask.action == nil {
+                if ask.copiedTwice(at: event.timestamp) {
+                    expanded = true
+                    ask.run(.rephrase, on: selection.text, tab: tab, store: store)
+                    return true
+                }
+                return false
+            }
+            // Échap : la barre d'adresse et la recherche dans la page passent d'abord.
+            guard event.keyCode == 53, store.commandBar == nil, !store.findVisible else { return false }
+            let cardOpen = ask.action != nil
             ask.cancel()
             tab.updateSelection(nil, force: true)
-            return true
+            return cardOpen   // simple barre : la page reçoit aussi Échap (fermer sa propre fenêtre)
         })
     }
 
@@ -75,6 +119,24 @@ struct SelectionPopup: View {
 
     // MARK: - Barre
 
+    /// Icône seule (mode compact) : un clic ouvre la barre.
+    private var sparkle: some View {
+        Button {
+            expanded = true
+        } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AssistantPanel.violet)
+                .frame(width: 26, height: 26)
+                .cardBackground(Circle())
+                .overlay(Circle().stroke(Color.primary.opacity(0.12)))
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Actions de l'assistant sur ce passage")
+    }
+
     private var bar: some View {
         HStack(spacing: 2) {
             Image(systemName: "sparkles")
@@ -84,6 +146,7 @@ struct SelectionPopup: View {
             ForEach(SelectionAsk.Action.quick, id: \.self) { action in
                 BarButton(title: action.title) { ask.run(action, on: selection.text, tab: tab, store: store) }
             }
+            customActions
             Divider().frame(height: 16).padding(.horizontal, 2)
             BarButton(title: "Demander…") { ask.startQuestion() }
             BarButton(symbol: "bubble.left.and.text.bubble.right", help: "Ouvrir dans le chat (⌘J)") {
@@ -96,6 +159,38 @@ struct SelectionPopup: View {
         .cardBackground(Capsule())
         .overlay(Capsule().stroke(Color.primary.opacity(0.12)))
         .shadow(color: .black.opacity(0.22), radius: 10, y: 3)
+    }
+
+    /// Actions personnelles (Réglages > Assistant) : deux dans la barre, les autres dans un menu.
+    @ViewBuilder private var customActions: some View {
+        let custom = CustomSelectionAction.decode(customData).filter { action in
+            !action.title.trimmingCharacters(in: .whitespaces).isEmpty
+                && !action.prompt.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        if !custom.isEmpty {
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            ForEach(custom.prefix(custom.count > 2 ? 1 : 2)) { action in
+                BarButton(title: action.title) { run(action) }
+            }
+            if custom.count > 2 {
+                Menu {
+                    ForEach(custom.dropFirst()) { action in
+                        Button(action.title) { run(action) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .help("Mes actions")
+            }
+        }
+    }
+
+    private func run(_ custom: CustomSelectionAction) {
+        ask.run(.custom(title: custom.title, prompt: custom.prompt), on: selection.text, tab: tab, store: store)
     }
 
     // MARK: - Carte
@@ -172,11 +267,20 @@ struct SelectionPopup: View {
                             NSPasteboard.general.setString(ask.answer, forType: .string)
                         }
                         Spacer()
-                        CardButton(title: "Continuer dans le chat", symbol: "bubble.left.and.text.bubble.right",
-                                   prominent: true) {
+                        CardButton(title: selection.editable ? "Chat" : "Continuer dans le chat",
+                                   symbol: "bubble.left.and.text.bubble.right", prominent: !selection.editable) {
                             store.assistant.continueInChat(question: ask.chatQuestion(for: selection.text),
                                                            answer: ask.answer, source: "cet onglet")
                             tab.updateSelection(nil, force: true)
+                        }
+                        // Passage pris dans un champ : la réponse remplace le texte déjà saisi.
+                        if selection.editable, let webView = tab.webView {
+                            CardButton(title: "Remplacer", symbol: "text.insert", prominent: true) {
+                                let text = SelectionAsk.insertable(ask.answer)
+                                let selection = selection
+                                tab.updateSelection(nil, force: true)
+                                Task { _ = await SelectionActions.replace(selection, with: text, in: webView) }
+                            }
                         }
                     }
                 }
@@ -239,6 +343,8 @@ private struct CardButton: View {
 final class SelectionAsk: ObservableObject {
     enum Action: Hashable {
         case explain, summarize, translate, rephrase, ask
+        /// Action ajoutée dans les Réglages.
+        case custom(title: String, prompt: String)
 
         static let quick: [Action] = [.explain, .summarize, .translate, .rephrase]
 
@@ -249,6 +355,7 @@ final class SelectionAsk: ObservableObject {
             case .translate: "Traduire"
             case .rephrase: "Reformuler"
             case .ask: "Demander"
+            case .custom(let title, _): title
             }
         }
 
@@ -257,8 +364,10 @@ final class SelectionAsk: ObservableObject {
             case .explain: "Explique simplement ce passage, dans le contexte de la page."
             case .summarize: "Résume ce passage en deux ou trois phrases."
             case .translate: "Traduis ce passage en français ; s'il est déjà en français, traduis-le en anglais."
-            case .rephrase: "Reformule ce passage de façon plus claire et plus concise."
+            case .rephrase: "Reformule ce passage de façon plus claire et plus concise, en corrigeant les fautes, "
+                + "dans la même langue et le même ton. Réponds seulement avec le texte reformulé, sans guillemets."
             case .ask: ""
+            case .custom(_, let prompt): prompt
             }
         }
     }
@@ -296,6 +405,34 @@ final class SelectionAsk: ObservableObject {
         return (action?.title ?? "") + " : " + quoted
     }
 
+    /// ⌘C : vrai si c'est un second appui en moins d'une demi-seconde (raccourci « Reformuler »).
+    /// WebKit renvoie à l'app la touche qu'il a reçue : le même appui passe deux fois, avec le même horodatage
+    /// (ou presque). Seuls deux appuis séparés d'au moins 80 ms comptent.
+    private var lastCopy: TimeInterval?
+
+    func copiedTwice(at timestamp: TimeInterval) -> Bool {
+        if let lastCopy {
+            let gap = timestamp - lastCopy
+            if gap < 0.08 { return false }   // même appui, renvoyé par la page
+            if gap < 0.5 {
+                self.lastCopy = nil
+                return true
+            }
+        }
+        lastCopy = timestamp
+        return false
+    }
+
+    /// Texte à insérer : sans les guillemets dont le modèle entoure parfois sa réponse.
+    static func insertable(_ answer: String) -> String {
+        var text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (open, close) in [("\"", "\""), ("«", "»"), ("“", "”")]
+        where text.hasPrefix(open) && text.hasSuffix(close) && text.count > 1 {
+            text = String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        return text
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
@@ -312,7 +449,7 @@ final class SelectionAsk: ObservableObject {
                 try await assistant.quickAnswer(instruction, about: text, in: tab) { chunk in
                     self?.answer += chunk
                 }
-            } catch is CancellationError {
+            } catch where Assistant.isCancellation(error) {
             } catch {
                 self?.failed = true
                 self?.answer = "Impossible de joindre le modèle : \(error.localizedDescription). "

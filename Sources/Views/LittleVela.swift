@@ -15,6 +15,18 @@ final class LittleVela: NSObject, NSWindowDelegate {
     private weak var store: BrowserStore?
     private let window: NSWindow
 
+    /// Menu du Dock : afficher ou fermer les petites fenêtres ouvertes.
+    static var count: Int { open.count }
+
+    static func showAll() {
+        NSApp.activate()
+        for little in open { little.window.makeKeyAndOrderFront(nil) }
+    }
+
+    static func closeAll() {
+        for little in open { little.close() }
+    }
+
     static var isEnabled: Bool {
         UserDefaults.standard.register(defaults: [enabledKey: true])
         return UserDefaults.standard.bool(forKey: enabledKey)

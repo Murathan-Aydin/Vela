@@ -26,6 +26,25 @@ enum Omnibox {
         return .search(text)
     }
 
+    /// Même page à quelques détails près : http/https, « www. », barre finale, ancre (#…), majuscules du domaine.
+    /// Sert à repérer les onglets en double.
+    static func sameAddress(_ a: URL?, _ b: URL?) -> Bool {
+        guard let a, let b else { return false }
+        return addressKey(a) == addressKey(b)
+    }
+
+    static func addressKey(_ url: URL) -> String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let host = parts.host else {
+            return url.absoluteString
+        }
+        parts.fragment = nil
+        var path = parts.path
+        while path.hasSuffix("/") { path.removeLast() }
+        let bareHost = host.lowercased().hasPrefix("www.") ? String(host.lowercased().dropFirst(4)) : host.lowercased()
+        let query = parts.percentEncodedQuery.map { query in "?" + query } ?? ""
+        return bareHost + (parts.port.map { port in ":\(port)" } ?? "") + path + query
+    }
+
     static func searchURL(_ query: String) -> URL {
         var components = URLComponents(string: "https://www.google.com/search")!
         components.queryItems = [URLQueryItem(name: "q", value: query)]

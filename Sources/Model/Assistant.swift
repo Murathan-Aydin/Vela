@@ -21,9 +21,11 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
     var readsCurrentPage = false
     /// Pages trouvées par la recherche web, citées [1], [2]… dans la réponse.
     var webSources: [WebSource] = []
+    /// Actions proposées sur la page (remplir, cocher, cliquer…), à confirmer avant exécution.
+    var plan: PageActionPlan?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources
+        case id, role, text, sources, duration, failed, highlighting, highlighted, readsCurrentPage, webSources, plan
     }
 
     init(role: Role, text: String, sources: [String] = []) {
@@ -43,6 +45,7 @@ struct AssistantMessage: Identifiable, Equatable, Codable {
         highlighted = try container.decodeIfPresent(Int.self, forKey: .highlighted)
         readsCurrentPage = try container.decodeIfPresent(Bool.self, forKey: .readsCurrentPage) ?? false
         webSources = try container.decodeIfPresent([WebSource].self, forKey: .webSources) ?? []
+        plan = try container.decodeIfPresent(PageActionPlan.self, forKey: .plan)
     }
 }
 
@@ -72,6 +75,9 @@ final class Assistant: ObservableObject {
     @Published var draft = ""
     /// Lire l'onglet affiché avec chaque question (pastille « Cet onglet »).
     @Published var includePage = true
+    /// Agir sur la page à chaque demande (pastille « Agir ») ; sinon seulement quand la demande le dit
+    /// (« remplis… », « clique… », « coche… »). Le plan est toujours montré avant d'être exécuté.
+    @Published var actOnPage = false
     /// Chercher sur le web à chaque question (pastille « Web ») ; sinon seulement quand la question le demande.
     @Published var webSearch = UserDefaults.standard.bool(forKey: WebSearch.enabledKey) {
         didSet { UserDefaults.standard.set(webSearch, forKey: WebSearch.enabledKey) }
@@ -154,6 +160,42 @@ final class Assistant: ObservableObject {
     func toggle() {
         withAnimation(.spring(duration: 0.3)) { isOpen.toggle() }
         if isOpen && models.isEmpty { Task { await refreshModels() } }
+        // Panneau fermé : le modèle local est libéré peu après (s'il ne sert pas entre-temps).
+        if !isOpen { scheduleModelUnload(after: 30) }
+    }
+
+    // MARK: - Mémoire du modèle local
+
+    /// Ollama garde le modèle en mémoire (plusieurs Go) tant qu'on ne lui dit pas de le libérer. Vela le fait après
+    /// ce délai sans s'en servir (minutes ; 0 : jamais). Il se recharge tout seul à la question suivante.
+    static let unloadMinutesKey = "assistant.unloadMinutes"
+    private var unloadTask: Task<Void, Never>?
+
+    private var unloadDelay: Double? {
+        UserDefaults.standard.register(defaults: [Self.unloadMinutesKey: 2.0])
+        let minutes = UserDefaults.standard.double(forKey: Self.unloadMinutesKey)
+        return minutes > 0 ? minutes * 60 : nil
+    }
+
+    private func scheduleModelUnload(after seconds: Double? = nil) {
+        guard provider == .ollama, let delay = unloadDelay else { return }
+        unloadTask?.cancel()
+        unloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(min(seconds ?? delay, delay)))
+            guard !Task.isCancelled, let self, !self.isBusy else { return }
+            await self.unloadModel()
+        }
+    }
+
+    /// Ollama : `keep_alive: 0` décharge le modèle tout de suite (API native, pas la partie compatible OpenAI).
+    func unloadModel() async {
+        guard provider == .ollama, !model.isEmpty,
+              let url = URL(string: "http://localhost:11434/api/generate") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "keep_alive": 0])
+        _ = try? await URLSession.shared.data(for: request)
     }
 
     func open() {
@@ -268,17 +310,75 @@ final class Assistant: ObservableObject {
     // MARK: - Questions
 
     /// Envoie une question. `store` donne l'onglet affiché et les onglets cités, lus avant d'interroger le modèle.
+    /// L'intention est devinée d'après la demande (agir sur la page, chercher sur le web, répondre), sans bouton à
+    /// presser. Une commande « / » (« /remplir », « /chercher »…) force le mode.
     func send(_ text: String, store: BrowserStore) {
-        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !isBusy else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, !isBusy else { return }
         draft = ""
-        messages.append(AssistantMessage(role: .user, text: question))
+        messages.append(AssistantMessage(role: .user, text: typed))
+        var question = typed
+        let command = AssistantCommand.parse(typed)
+        if let command {
+            switch command.command {
+            case .resumer: question = "Résume cette page en quelques points. " + command.rest
+            case .espace:
+                question = "Fais le point sur ces onglets : pour chacun, une ligne avec l'essentiel, puis ce qu'ils "
+                    + "ont en commun ou ce qu'il reste à faire. " + command.rest
+            case .traduire: question = "Traduis le contenu principal de cette page en français. " + command.rest
+            case .tableau:
+                task = Task { await copyFirstTable(from: store.activeTab) }
+                return
+            default: question = command.rest.isEmpty ? typed : command.rest
+            }
+        }
         var tabs: [BrowserTab] = []
         if includePage, let current = store.activeTab, current.url != nil { tabs.append(current) }
+        // Onglets mentionnés fermés depuis : retirés.
+        mentions.removeAll { tab in !store.allTabs.contains { other in other === tab } }
         for tab in mentions where !tabs.contains(where: { other in other === tab }) { tabs.append(tab) }
+        // Tout l'espace (« /espace », « résume mes onglets ») : les 12 onglets les plus récents, favoris compris.
+        let wholeSpace = command?.command == .espace || (command == nil && AssistantCommand.wantsSpace(question))
+        if wholeSpace {
+            let all = (store.essentials + store.space.tabs).filter { tab in tab.url != nil }
+                .sorted { a, b in a.lastActive > b.lastActive }
+            for tab in all.prefix(12) where !tabs.contains(where: { other in other === tab }) { tabs.append(tab) }
+        }
         let current = store.activeTab
-        let search = webSearch || WebSearch.wanted(by: question)
+        // Relance juste après un plan (« tu n'as pas saisi ? ») : on reste dans l'action.
+        let followsPlan = messages.dropLast().last(where: { message in message.role == .assistant })?.plan != nil
+        let acting = command?.command == .remplir
+            || (command == nil && (actOnPage || PageAgent.wanted(by: question) || followsPlan))
+        if let current, current.url != nil, acting, !wholeSpace {
+            task = Task { await planActions(question, on: current) }
+            return
+        }
+        let search = command?.command == .chercher
+            || (command?.command != .page && (webSearch || WebSearch.wanted(by: question)))
         task = Task { await answer(question, reading: tabs, current: current, searching: search) }
+    }
+
+    /// « /tableau » : premier tableau de la page copié en CSV, sans passer par le modèle.
+    private func copyFirstTable(from tab: BrowserTab?) async {
+        let generation = self.generation
+        status = "Lecture des tableaux…"
+        var text = "Aucun tableau trouvé sur cette page."
+        if let tab, let table = await PageAgent.tables(in: tab).max(by: { a, b in a.rows < b.rows }),
+           let csv = await PageAgent.csv(table: table.id, in: tab) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(csv, forType: .string)
+            text = "Tableau « \(table.title) » copié en CSV (\(table.rows) lignes, \(table.columns) colonnes)."
+        }
+        guard generation == self.generation else { return finish(generation) }
+        messages.append(AssistantMessage(role: .assistant, text: text, sources: ["cet onglet"]))
+        finish(generation)
+    }
+
+    /// Agir sans confirmation (sauf envoi, paiement, suppression) : réglage, activé par défaut.
+    static let autoActKey = "assistant.autoAct"
+    private var autoAct: Bool {
+        UserDefaults.standard.register(defaults: [Self.autoActKey: true])
+        return UserDefaults.standard.bool(forKey: Self.autoActKey)
     }
 
     /// Raccourcis sous la conversation.
@@ -298,12 +398,20 @@ final class Assistant: ObservableObject {
         var context: [String] = []
         var sources: [String] = []
         let readsCurrentPage = tabs.contains { tab in tab === current }
+        // Plusieurs onglets : la place du modèle est partagée entre eux.
+        let limit = tabs.count > 1 ? max(800, maxPageCharacters / tabs.count) : maxPageCharacters
         for tab in tabs {
-            let text = await tab.readableText(limit: maxPageCharacters)
+            var text = await tab.readableText(limit: limit)
+            var note = ""
+            // Onglet en veille : on télécharge la page (sans les cookies, donc la version publique).
+            if text == nil, let url = tab.url, let page = await LinkPreviewer.fetch(url), !page.text.isEmpty {
+                text = String(page.text.prefix(limit))
+                note = " — version publique, l'onglet est en veille"
+            }
             let name = tab === current ? "cet onglet" : tab.displayTitle
             sources.append(name)
             context.append("""
-                ### Onglet « \(tab.displayTitle) » (\(tab.url?.absoluteString ?? ""))
+                ### Onglet « \(tab.displayTitle) » (\(tab.url?.absoluteString ?? "")\(note))
                 \(text ?? "(page en veille : seul le titre est connu)")
                 """)
         }
@@ -374,7 +482,7 @@ final class Assistant: ObservableObject {
                 if message.text.isEmpty { message.text = "(réponse vide)" }
                 message.duration = Date().timeIntervalSince(start)
             }
-        } catch is CancellationError {
+        } catch where Self.isCancellation(error) {
             update(reply.id) { message in if message.text.isEmpty { message.text = "(arrêté)" } }
         } catch {
             update(reply.id) { message in
@@ -391,6 +499,101 @@ final class Assistant: ObservableObject {
         let name = provider?.name ?? "l'assistant"
         return "Impossible d'obtenir une réponse de \(name) : \(error.localizedDescription). "
             + "Vérifie le réglage dans Réglages > Assistant."
+    }
+
+    // MARK: - Agir sur la page
+
+    /// Demande d'action : le modèle propose un plan à partir des éléments interactifs de la page.
+    /// Rien n'est exécuté ici : le plan apparaît dans le panneau avec « Exécuter » et « Annuler ».
+    private func planActions(_ request: String, on tab: BrowserTab) async {
+        let start = Date()
+        let generation = self.generation
+        status = "Lecture des champs et boutons de la page…"
+        let token = UUID().uuidString
+        let elements = await PageAgent.snapshot(of: tab, token: token)
+        guard !Task.isCancelled, generation == self.generation else { return finish(generation) }
+        guard !elements.isEmpty else {
+            var reply = AssistantMessage(role: .assistant, text: "Je ne trouve aucun champ ni bouton utilisable sur cette page.")
+            reply.duration = Date().timeIntervalSince(start)
+            messages.append(reply)
+            return finish(generation)
+        }
+        let page = await tab.readableText(limit: min(3_000, maxPageCharacters / 3)) ?? ""
+        let payload = PageAgent.planPrompt(request: request, title: tab.displayTitle,
+                                           url: tab.url?.absoluteString ?? "", page: page, elements: elements)
+        status = "Préparation des actions…"
+        var raw = ""
+        do {
+            try await stream(payload, inConversation: true) { chunk in raw += chunk }
+        } catch {
+            guard generation == self.generation, !Self.isCancellation(error) else { return finish(generation) }
+            var reply = AssistantMessage(role: .assistant, text: Self.failure(error, provider: provider))
+            reply.failed = true
+            messages.append(reply)
+            return finish(generation)
+        }
+        guard generation == self.generation else { return finish(generation) }
+        let decoded = PageAgent.decodePlan(raw, elements: elements)
+        let actions = PageAgent.completing(decoded.actions, request: request, elements: elements,
+                                           message: decoded.message)
+        var reply = AssistantMessage(role: .assistant,
+                                     text: decoded.message ?? (actions.isEmpty
+                                        ? "Je n'ai pas trouvé quoi faire sur cette page pour cette demande."
+                                        : "C'est fait :"),
+                                     sources: ["cet onglet"])
+        if !actions.isEmpty { reply.plan = PageActionPlan(actions: actions, tabID: tab.id, snapshot: token) }
+        reply.duration = Date().timeIntervalSince(start)
+        messages.append(reply)
+        // Mode automatique : tout sauf les clics qui engagent (envoi, paiement, suppression) est fait tout de suite.
+        if autoAct, !actions.isEmpty {
+            status = "Je remplis la page…"
+            await run(reply.id, on: tab, only: { action in !PageAgent.isRisky(action) })
+        }
+        finish(generation)
+        saveToHistory()
+    }
+
+    /// Exécute les actions encore à faire (filtrées par `only`), puis note leur résultat. Le plan reste « à
+    /// confirmer » tant qu'il reste des actions (clics qui engagent).
+    private func run(_ messageID: UUID, on tab: BrowserTab, only include: (PageAction) -> Bool) async {
+        guard let plan = messages.first(where: { message in message.id == messageID })?.plan else { return }
+        let pending = plan.actions.filter { action in action.outcome == nil && include(action) }
+        guard !pending.isEmpty else { return }
+        update(messageID) { message in message.plan?.state = .running }
+        let results = await PageAgent.execute(pending, in: tab, token: plan.snapshot)
+        update(messageID) { message in
+            guard var actions = message.plan?.actions else { return }
+            for result in results {
+                if let index = actions.firstIndex(where: { action in action.id == result.id }) { actions[index] = result }
+            }
+            message.plan?.actions = actions
+            message.plan?.state = actions.contains { action in action.outcome == nil } ? .proposed : .executed
+        }
+    }
+
+    /// « Exécuter » : les actions du plan sont faites dans la page affichée, une par une.
+    func executePlan(_ messageID: UUID, store: BrowserStore) {
+        guard let plan = messages.first(where: { message in message.id == messageID })?.plan,
+              plan.state == .proposed else { return }
+        // Toujours sur l'onglet où le plan a été préparé, même si un autre est affiché entre-temps.
+        guard let tab = plan.tabID.flatMap({ id in store.allTabs.first { tab in tab.id == id } }) ?? store.activeTab else {
+            return
+        }
+        Task {
+            await run(messageID, on: tab, only: { _ in true })
+            saveToHistory()
+        }
+    }
+
+    /// Arrêt demandé (bouton Stop, nouvelle conversation) : `URLSession` lève `URLError.cancelled`, pas
+    /// `CancellationError`. Ce n'est pas une panne du serveur.
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
+    }
+
+    func cancelPlan(_ messageID: UUID) {
+        update(messageID) { message in message.plan?.state = .cancelled }
+        saveToHistory()
     }
 
     /// Requête de recherche courte, formulée par le modèle à partir de la question (la question elle-même en secours).
@@ -532,6 +735,9 @@ final class Assistant: ObservableObject {
                           userInfo: [NSLocalizedDescriptionKey: "aucun assistant n'est configuré"])
         }
         let usedModel = model
+        // Le modèle sert : pas de libération pendant la réponse ; le délai repart à la fin.
+        unloadTask?.cancel()
+        defer { scheduleModelUnload() }
         var output = ""
         let collect: (String) -> Void = { chunk in
             output += chunk

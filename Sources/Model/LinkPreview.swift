@@ -191,10 +191,10 @@ final class LinkPreviewer: ObservableObject {
             }
         }
         for tag in ["script", "style", "noscript", "svg", "nav", "footer", "header", "form", "iframe"] {
-            body = body.replacingOccurrences(of: "<\(tag)\\b[^>]*>.*?</\(tag)>", with: " ",
+            body = body.replacingOccurrences(of: "(?s)<\(tag)\\b[^>]*>.*?</\(tag)>", with: " ",
                                              options: [.regularExpression, .caseInsensitive])
         }
-        body = body.replacingOccurrences(of: "<!--.*?-->", with: " ", options: .regularExpression)
+        body = body.replacingOccurrences(of: "(?s)<!--.*?-->", with: " ", options: .regularExpression)
         body = body.replacingOccurrences(of: "<(br|p|div|li|h[1-6]|tr)\\b[^>]*>", with: "\n",
                                          options: [.regularExpression, .caseInsensitive])
         body = body.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
