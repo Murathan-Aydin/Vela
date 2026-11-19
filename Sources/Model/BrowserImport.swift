@@ -116,7 +116,8 @@ enum BrowserImport {
 
     // MARK: - Arc (StorableSidebar.json)
 
-    private static func readArc(_ source: Source, historyLimit: Int) -> [Profile] {
+    // Lecteurs en visibilité interne (et non privée) : la cible de tests les appelle sur des fichiers d'exemple.
+    static func readArc(_ source: Source, historyLimit: Int) -> [Profile] {
         guard let root = json(source.folder.appendingPathComponent("StorableSidebar.json")),
               let containers = (root["sidebar"] as? [String: Any])?["containers"] as? [[String: Any]],
               let main = containers.first(where: { c in c["spaces"] != nil }) else { return [] }
@@ -190,7 +191,7 @@ enum BrowserImport {
     // MARK: - Épinglés (Bookmarks)
 
     /// Dossiers de la barre de favoris (sauf « Imported », copie d'un ancien import).
-    private static func readPinned(_ file: URL) -> (folder: String?, pages: [Page]) {
+    static func readPinned(_ file: URL) -> (folder: String?, pages: [Page]) {
         guard let root = json(file)?["roots"] as? [String: Any],
               let bar = root["bookmark_bar"] as? [String: Any] else { return (nil, []) }
         var folderName: String?
@@ -369,7 +370,7 @@ enum BrowserImport {
     }
 
     /// Seulement les pages web (pas dia://, chrome://…).
-    private static func page(_ string: String?, _ title: String?) -> Page? {
+    static func page(_ string: String?, _ title: String?) -> Page? {
         guard let string, let url = URL(string: string),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
         return Page(url: url, title: title ?? "")
