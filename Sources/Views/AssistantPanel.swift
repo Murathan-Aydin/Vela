@@ -174,6 +174,9 @@ struct AssistantPanel: View {
             QuickAction(title: "Point sur l'espace") {
                 assistant.quickAction("/espace", store: store)
             }
+            QuickAction(title: "Analyse technique") {
+                assistant.quickAction("/dev", store: store)
+            }
             QuickAction(title: "Traduire") {
                 assistant.quickAction("Traduis le contenu principal de cette page en français.", store: store)
             }

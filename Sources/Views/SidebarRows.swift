@@ -33,6 +33,7 @@ struct NavButtons: View {
 /// L'adresse de l'onglet : en haut de la barre latérale (comme Arc), ou au centre de la barre du haut.
 /// Clic ou ⌘L pour la modifier.
 struct AddressPill: View {
+    @AppStorage(OnePassword.enabledKey) private var onePassword = OnePassword.isEnabled
     @EnvironmentObject private var store: BrowserStore
     /// Dans la barre latérale (Arc) : toute la largeur, 34 pt de haut, domaine seul, puis 1Password, copier le lien
     /// et les contrôles du site.
@@ -66,7 +67,7 @@ struct AddressPill: View {
             // Clé 1Password, copier le lien (Arc seulement) et contrôles du site (partager, capturer, bloqueur…)
             if let tab = store.currentTab, tab.url != nil {
                 HStack(spacing: 0) {
-                    PasswordsButton()
+                    if onePassword { PasswordsButton() }
                     if fillsWidth { CopyLinkButton(side: 22) }
                     AssistantButton(assistant: store.assistant)
                     SiteControlsButton(tab: tab)

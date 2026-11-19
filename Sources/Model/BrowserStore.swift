@@ -303,8 +303,9 @@ final class BrowserStore: ObservableObject {
         let now = Date()
         // Pages à l'écran : l'onglet affiché, et l'autre moitié de l'écran partagé.
         let visible = Set([currentTab?.id, splitTabs?.left.id, splitTabs?.right.id].compactMap { $0 })
+        // Sites autorisés à notifier (Gmail, Chat…) : éveillés, sinon plus de notifications.
         for tab in allTabs where !visible.contains(tab.id) && !tab.isHibernated
-            && now.timeIntervalSince(tab.lastActive) > hibernateAfter {
+            && now.timeIntervalSince(tab.lastActive) > hibernateAfter && !WebNotifications.shared.keepsAwake(tab) {
             Task { await tab.hibernateIfIdle() }
         }
         archiveIdleTabs(now: now)
