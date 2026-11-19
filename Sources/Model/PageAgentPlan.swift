@@ -369,7 +369,7 @@ enum PageAgent {
 
 /// Commandes « / » de l'assistant : forcer un mode, en plus de la détection automatique de l'intention.
 enum AssistantCommand: String, CaseIterable, Identifiable {
-    case remplir, chercher, resumer, espace, traduire, tableau, page
+    case remplir, chercher, resumer, espace, dev, traduire, tableau, page
 
     var id: String { rawValue }
 
@@ -379,6 +379,7 @@ enum AssistantCommand: String, CaseIterable, Identifiable {
         case .chercher: "Chercher sur le web"
         case .resumer: "Résumer la page"
         case .espace: "Faire le point sur tous les onglets de l'espace"
+        case .dev: "Analyse technique du site (polices, couleurs, code, performances)"
         case .traduire: "Traduire la page"
         case .tableau: "Copier le premier tableau de la page en CSV"
         case .page: "Répondre avec la page seulement (sans web ni action)"
@@ -395,6 +396,7 @@ enum AssistantCommand: String, CaseIterable, Identifiable {
             "remplir": .remplir, "agir": .remplir, "fill": .remplir, "ecrire": .remplir, "écrire": .remplir,
             "chercher": .chercher, "cherche": .chercher, "recherche": .chercher, "web": .chercher, "search": .chercher,
             "resumer": .resumer, "résumer": .resumer, "resume": .resumer, "résumé": .resumer, "summary": .resumer,
+            "dev": .dev, "inspecter": .dev, "inspect": .dev, "analyse": .dev, "technique": .dev,
             "espace": .espace, "onglets": .espace, "space": .espace, "tabs": .espace,
             "traduire": .traduire, "traduis": .traduire, "translate": .traduire,
             "tableau": .tableau, "csv": .tableau, "table": .tableau,
@@ -411,6 +413,20 @@ enum AssistantCommand: String, CaseIterable, Identifiable {
                      "cet espace", "my tabs", "all tabs", "all my tabs"]
         let verbs = ["résum", "resum", "point", "synthèse", "synthese", "récap", "recap", "summar", "compare"]
         return about.contains(where: lowered.contains) && verbs.contains(where: lowered.contains)
+    }
+
+    /// Question de développeur sur le site affiché (police, couleurs, framework, code, performances, SEO…) :
+    /// l'assistant reçoit alors le relevé technique de la page (DevInspector) au lieu du seul texte.
+    static func wantsDev(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        let words = ["police", "font", "typo", "couleur", "color", "palette", "css", "html", "code source",
+                     "framework", "techno", "stack", "généré par", "genere par", "généré avec", "fait avec",
+                     "construit avec", "développé avec", "developpe avec", "créé avec", "cree avec", "wordpress",
+                     "webflow", "framer", "tailwind", "react", "performance", "vitesse", "lighthouse", "seo",
+                     "référencement", "referencement", "accessibilit", "balise", "meta", "responsive", "animation",
+                     "comment ils ont fait", "comment c'est fait", "optimis", "hébergé", "heberge", "par ia",
+                     "par l'ia", "par une ia", "inspecte", "dégradé", "degrade", "variable css", "design system"]
+        return words.contains(where: lowered.contains)
     }
 
     /// Commandes qui commencent par ce qui est tapé (« /re » → remplir, resumer).
