@@ -167,6 +167,9 @@ struct TabRow: View {
         HStack(spacing: 10) {
             Favicon(url: tab.url, size: 16)
                 .opacity(tab.isHibernated && !selected ? 0.6 : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    if tab.hasNews && !selected { NewsDot().offset(x: 3, y: 2) }
+                }
             Text(tab.displayTitle)
                 .font(.system(size: 13.5, weight: .medium))
                 .lineLimit(1)

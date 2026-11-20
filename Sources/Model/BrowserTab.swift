@@ -237,6 +237,45 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: - Cycle de vie
 
     /// Crée la WKWebView si besoin (premier affichage ou réveil après la veille).
+    // MARK: - Nouveautés (point rouge, comme Arc)
+
+    /// Dernière notification du site (expéditeur, message), montrée au survol de l'onglet.
+    struct News: Equatable {
+        var title: String
+        var body: String
+        var date: Date
+    }
+
+    /// Point rouge sur l'icône : le site a reçu quelque chose (notification, compteur du titre qui monte) pendant
+    /// qu'on regardait ailleurs. Il disparaît quand on ouvre l'onglet.
+    @Published var hasNews = false
+    @Published var lastNews: News?
+    private var unreadCount: Int?
+
+    /// Onglet à l'écran, Vela au premier plan : la nouveauté est vue tout de suite, pas de point.
+    private var isWatched: Bool {
+        NSApp.isActive && store?.currentTab === self && webView?.window?.isKeyWindow == true
+    }
+
+    func noteUnread(in title: String) {
+        let count = Omnibox.unreadCount(inTitle: title)
+        defer { unreadCount = count }
+        guard let count, count > (unreadCount ?? 0), unreadCount != nil, !isWatched else { return }
+        hasNews = true
+    }
+
+    func noteNotification(title: String, body: String) {
+        lastNews = News(title: title, body: body, date: Date())
+        if !isWatched { hasNews = true }
+    }
+
+    /// Le titre affiche un compteur de non-lus (messagerie) : à garder éveillé s'il est en favori ou épinglé.
+    var tracksUnread: Bool { unreadCount != nil }
+
+    func clearNews() {
+        if hasNews { hasNews = false }
+    }
+
     /// Navigation privée (PrivateWindow) : session en mémoire seulement, rien d'enregistré.
     var privateDataStore: WKWebsiteDataStore?
     var isPrivate: Bool { privateDataStore != nil }
@@ -275,7 +314,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
         bag = [
             wv.publisher(for: \.title).receive(on: DispatchQueue.main).sink { [weak self] value in
-                if let value, !value.isEmpty { self?.title = value }
+                guard let self, let value, !value.isEmpty else { return }
+                self.title = value
+                self.noteUnread(in: value)
             },
             wv.publisher(for: \.url).receive(on: DispatchQueue.main).sink { [weak self] value in
                 if let value { self?.url = value }

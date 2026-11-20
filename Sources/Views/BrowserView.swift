@@ -709,7 +709,7 @@ struct TabPreviewCard: View {
         GeometryReader { geo in
             let row = request.rowFrame
             let x = onRight ? row.minX - Self.gap - Self.width : row.maxX + Self.gap
-            let height: CGFloat = tab.thumbnail == nil ? 64 : 64 + Self.width * 0.62
+            let height: CGFloat = (tab.thumbnail == nil ? 64 : 64 + Self.width * 0.62) + (news == nil ? 0 : 64)
             let y = min(max(8, row.midY - height / 2), max(8, geo.size.height - height - 8))
             card
                 .frame(width: Self.width)
@@ -718,8 +718,34 @@ struct TabPreviewCard: View {
         .allowsHitTesting(false)
     }
 
+    /// Dernière notification de moins d'un jour : montrée en haut de l'aperçu (comme Arc).
+    private var news: BrowserTab.News? {
+        guard let news = tab.lastNews, Date().timeIntervalSince(news.date) < 86_400 else { return nil }
+        return news
+    }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let news {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(news.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(news.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(news.body)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
             if let image = tab.thumbnail {
                 Image(nsImage: image)
                     .resizable()
@@ -752,6 +778,17 @@ struct TabPreviewCard: View {
         .cardBackground(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+    }
+}
+
+/// Petit point rouge des nouveautés (favoris, onglets).
+struct NewsDot: View {
+    var body: some View {
+        Circle()
+            .fill(Color.red)
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor).opacity(0.9), lineWidth: 1.5))
+            .accessibilityLabel("Nouveau")
     }
 }
 

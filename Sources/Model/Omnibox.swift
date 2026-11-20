@@ -62,6 +62,15 @@ enum Omnibox {
         return engines.contains { engine in bare == engine.host && engine.paths.contains(path) } && hasQuery
     }
 
+    /// Compteur de non-lus dans le titre d'un onglet : « Boîte de réception (3) - … - Gmail », « (12) Slack »,
+    /// « Outlook (5+) ». nil s'il n'y en a pas.
+    static func unreadCount(inTitle title: String) -> Int? {
+        guard let regex = try? NSRegularExpression(pattern: #"\((\d{1,5})\+?\)"#),
+              let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let range = Range(match.range(at: 1), in: title) else { return nil }
+        return Int(title[range])
+    }
+
     static func searchURL(_ query: String) -> URL {
         var components = URLComponents(string: "https://www.google.com/search")!
         components.queryItems = [URLQueryItem(name: "q", value: query)]

@@ -174,6 +174,10 @@ struct FavoriteTile: View {
                     .strokeBorder(selected ? accent.opacity(0.9) : Color.primary.opacity(0.04),
                                   lineWidth: selected ? 2 : 1))
                 .shadow(color: selected ? .black.opacity(0.15) : .clear, radius: 3, y: 1)
+                // Point rouge : nouveau message, notification (comme Arc).
+                .overlay(alignment: .center) {
+                    if tab.hasNews && !selected { NewsDot().offset(x: 13, y: 9) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

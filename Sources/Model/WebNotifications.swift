@@ -141,6 +141,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         let tag = body["tag"] as? String ?? ""
         let identifier = tag.isEmpty ? UUID().uuidString : origin + "#" + tag
         shown[identifier] = Shown(tab: tab, frame: frame, pageID: pageID)
+        tab.noteNotification(title: content.title, body: content.body)
         let iconURL = (body["icon"] as? String).flatMap(URL.init(string:))
         Task {
             if let iconURL, let attachment = await Self.attachment(from: iconURL) { content.attachments = [attachment] }
