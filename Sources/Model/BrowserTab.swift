@@ -693,6 +693,26 @@ extension BrowserTab: WKNavigationDelegate {
         store?.downloads.track(download)
     }
 
+    /// Authentification HTTP (Basic, Digest, NTLM) : le serveur demande un identifiant avant d'envoyer la page.
+    /// Sans réponse, WebKit continue sans identifiant et la page reste blanche (401). Vela affiche la fenêtre de
+    /// connexion, comme Safari et Arc, avec 1Password si un identifiant correspond au site.
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+               NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate].contains(method) else {
+            return (.performDefaultHandling, nil)
+        }
+        // Identifiant déjà connu (mémorisé, ou tapé pour cette session) et pas encore refusé.
+        if challenge.previousFailureCount == 0, let known = challenge.proposedCredential, known.hasPassword {
+            return (.useCredential, known)
+        }
+        guard let credential = await HTTPAuthPrompt.ask(challenge: challenge, in: webView, tab: self) else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        return (.useCredential, credential)
+    }
+
     /// Nouvelle page : la clé 1Password de l'ancienne disparaît (le script de la nouvelle la remettra si besoin).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if autofillField != nil { autofillFocus(nil) }
