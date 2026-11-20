@@ -127,6 +127,9 @@ struct SiteControlsPanel: View {
                     Button { change(zoom: 0.1) } label: { Image(systemName: "plus") }
                 }
                 .buttonStyle(.borderless)
+                if let url = tab.url, url.scheme?.hasPrefix("http") == true, !tab.isPrivate {
+                    SiteNotificationRow(origin: WebNotifications.origin(of: url)) { tab.reload() }
+                }
                 SettingRow(symbol: "hammer", title: "Inspecteur web", value: "⌥⌘I", active: false) {
                     close()
                     tab.showInspector()
@@ -156,12 +159,21 @@ struct SiteControlsPanel: View {
 
             // Sécurité et plus
             HStack {
-                Label(secure ? "Sécurisé" : "Non sécurisé", systemImage: secure ? "lock.fill" : "lock.open")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(secure ? Color.secondary : Color.orange)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                // Clic : le certificat du site (émetteur, validité), comme le cadenas de Safari.
+                Button {
+                    close()
+                    tab.showCertificate()
+                } label: {
+                    Label(secure ? "Sécurisé" : "Non sécurisé", systemImage: secure ? "lock.fill" : "lock.open")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(secure ? Color.secondary : Color.orange)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(secure ? "Voir le certificat du site" : "Connexion non chiffrée : ce que tu tapes peut être lu")
                 Spacer()
                 Menu {
                     Button("Effacer le cache du site") { store.clearSiteData(cookies: false); close() }
@@ -261,13 +273,58 @@ private struct ViewGrabber: NSViewRepresentable {
 }
 
 /// Ouvre la fenêtre Réglages sur un onglet donné.
+/// `showSettingsWindow:` ne marche plus dans une app SwiftUI récente : la fenêtre s'ouvre avec l'action
+/// `openSettings` de SwiftUI, fournie par la fenêtre du navigateur (BrowserWindowRoot).
 enum SettingsWindow {
-    enum Tab: Int { case general = 0, appearance, tabs, blocker, extensions }
+    typealias Tab = SettingsView.Tab
+    @MainActor static var openAction: (() -> Void)?
 
+    @MainActor
     static func open(tab: Tab) {
-        UserDefaults.standard.set(tab.rawValue, forKey: "com_apple_SwiftUI_Settings_selectedTabIndex")
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        UserDefaults.standard.set(tab.rawValue, forKey: SettingsView.tabKey)
         NSApp.activate()
+        if let openAction {
+            openAction()
+        } else {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        }
+    }
+}
+
+/// Notifications du site : autoriser, bloquer, ou laisser le site demander (comme Safari > Réglages des sites).
+private struct SiteNotificationRow: View {
+    let origin: String
+    let changed: () -> Void
+    @State private var decision: Bool?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: decision == true ? "bell.badge.fill" : decision == false ? "bell.slash" : "bell")
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(decision == true ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.08)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Notifications").font(.system(size: 13, weight: .medium))
+                Text(decision == true ? "Autorisées" : decision == false ? "Bloquées" : "Le site demande")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Picker("", selection: Binding(get: { decision }, set: { value in
+                decision = value
+                var all = WebNotifications.shared.decisions
+                all[origin] = value
+                WebNotifications.shared.decisions = all
+                if value == true { WebNotifications.shared.prepareSystemPermission() }
+                changed()
+            })) {
+                Text("Demander").tag(Bool?.none)
+                Text("Autoriser").tag(Bool?.some(true))
+                Text("Bloquer").tag(Bool?.some(false))
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .help("Autorisées : le site peut t'envoyer des notifications (la page se recharge).")
+        .onAppear { decision = WebNotifications.shared.decisions[origin] }
     }
 }
 

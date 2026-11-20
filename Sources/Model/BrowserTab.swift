@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import WebKit
+import SecurityInterface
 import os
 
 enum WebConfig {
@@ -274,6 +275,22 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func clearNews() {
         if hasNews { hasNews = false }
+    }
+
+    /// Cadenas « Sécurisé » : le certificat du site dans la fenêtre de macOS (émetteur, validité, chaîne).
+    func showCertificate() {
+        guard let webView, let window = webView.window else { return }
+        guard let trust = webView.serverTrust else {
+            let alert = NSAlert()
+            alert.messageText = "Connexion non chiffrée"
+            alert.informativeText = "Ce site n'utilise pas HTTPS : ce que tu y tapes (mots de passe compris) peut être lu "
+                + "sur le réseau."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil, contextInfo: nil,
+                                                     trust: trust,
+                                                     message: "Certificat de \(url?.host ?? "ce site")")
     }
 
     /// Navigation privée (PrivateWindow) : session en mémoire seulement, rien d'enregistré.
