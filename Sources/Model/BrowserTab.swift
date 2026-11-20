@@ -707,7 +707,7 @@ extension BrowserTab: WKNavigationDelegate {
         if challenge.previousFailureCount == 0, let known = challenge.proposedCredential, known.hasPassword {
             return (.useCredential, known)
         }
-        guard let credential = await HTTPAuthPrompt.ask(challenge: challenge, in: webView, tab: self) else {
+        guard let credential = await HTTPAuthPrompt.credential(for: challenge, in: webView, tab: self) else {
             return (.cancelAuthenticationChallenge, nil)
         }
         return (.useCredential, credential)
