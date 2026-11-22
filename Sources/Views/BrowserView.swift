@@ -290,8 +290,16 @@ struct PageCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(showsPage ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // Arrondi : la page est découpée par son propre calque (WebContainerView, cas rapide de Core Animation).
+        // Un clipShape SwiftUI ici forçait un rendu hors écran de la page à chaque image.
+        .modifier(RoundedClip(enabled: !showsPage))
+        // Ombre portée par une forme simple derrière la page, pas par la page elle-même : sinon Core Animation
+        // recalcule la silhouette de la page à chaque image (saccades sur les vidéos, animations, défilement).
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(showsPage ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(0.03))
+                .shadow(color: .black.opacity(showsPage ? 0.2 : 0), radius: 5, y: 1)
+        }
         .overlay {
             if focused {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -301,7 +309,6 @@ struct PageCard: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.06))
             }
         }
-        .shadow(color: .black.opacity(showsPage ? 0.2 : 0), radius: 5, y: 1)
         .overlay {
             if let tab, let target = store.splitDropTarget, target.paneID == tab.id {
                 SplitDropHighlight(side: target.side, color: Color(hex: store.space.color))
@@ -563,6 +570,23 @@ final class WebContainerView: NSView {
     static let holders = NSMapTable<WKWebView, WebContainerView>.weakToWeakObjects()
     weak var webView: WKWebView?
 
+    /// Coins arrondis de la page, découpés par le calque (rapide) plutôt que par SwiftUI (rendu hors écran).
+    var cornerRadius: CGFloat = 10 {
+        didSet { applyCorners() }
+    }
+
+    private func applyCorners() {
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = cornerRadius > 0
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        applyCorners()
+    }
+
     func adopt() {
         guard let webView, webView.superview !== self else { return }
         defer { webView.needsDisplay = true }
@@ -778,6 +802,19 @@ struct TabPreviewCard: View {
         .cardBackground(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+    }
+}
+
+/// Découpe arrondie SwiftUI, seulement quand il n'y a pas de page (la page, elle, est découpée par son calque).
+private struct RoundedClip: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            content
+        }
     }
 }
 
