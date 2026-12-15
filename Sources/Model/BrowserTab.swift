@@ -65,11 +65,20 @@ final class VelaWebView: WKWebView {
         var done = false
         event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount],
                               dampenAmountThresholdMin: owner.canGoForward ? -1 : 0,
-                              max: owner.canGoBack ? 1 : 0) { [weak owner] amount, phase, _, _ in
-            guard !done, phase == .ended else { return }
-            done = true
+                              max: owner.canGoBack ? 1 : 0) { [weak owner] amount, phase, complete, _ in
             MainActor.assumeIsolated {
-                if amount >= 0.3 { owner?.goBack() } else if amount <= -0.3 { owner?.goForward() }
+                guard let owner else { return }
+                // Indicateur au bord de la page (cercle fléché, comme Arc) qui suit le doigt.
+                if complete || phase == .cancelled {
+                    owner.swipeProgress = 0
+                } else if !done {
+                    owner.swipeProgress = amount
+                }
+                guard !done, phase == .ended else { return }
+                done = true
+                owner.swipeProgress = 0
+                if amount >= BrowserTab.swipeThreshold { owner.goBack() }
+                else if amount <= -BrowserTab.swipeThreshold { owner.goForward() }
             }
         }
     }
@@ -220,6 +229,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     var lastActive = Date()
     /// La page défile horizontalement : le geste ← → à deux doigts lui est laissé.
     var pageScrollsHorizontally = false
+    /// Geste ← → en cours : > 0 vers précédent, < 0 vers suivant (de -1 à 1). L'indicateur du bord le suit.
+    @Published var swipeProgress: CGFloat = 0
+    /// Au-delà, relâcher le geste change de page.
+    nonisolated static let swipeThreshold: CGFloat = 0.3
     /// Fondu de précédent/suivant en cours : la page réapparaît au plus tard à cette échéance.
     private var fadeRestore: DispatchWorkItem?
     /// Historique ← → et position, gardés pendant la veille (et entre deux lancements).

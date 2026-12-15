@@ -483,6 +483,8 @@ struct TabContent: View {
                 LoadingBar(progress: tab.progress)
             }
         }
+        // Geste ← → : cercle fléché au bord de la page (comme Arc)
+        .overlay { SwipeIndicator(tab: tab) }
         // Chrome Web Store : son bouton est grisé hors de Chrome, Vela propose le sien
         .overlay(alignment: .top) {
             if let id = WebStoreBanner.extensionID(in: tab.url), let url = tab.url {
@@ -762,5 +764,37 @@ struct AssistantSlot: View {
             AssistantPanel(assistant: assistant)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
         }
+    }
+}
+
+/// Indicateur du geste ← → (comme Arc) : un cercle sombre avec une flèche sort du bord gauche (précédent)
+/// ou droit (suivant) en suivant le doigt ; il grossit quand relâcher changera de page.
+struct SwipeIndicator: View {
+    @ObservedObject var tab: BrowserTab
+    private let size: CGFloat = 100
+
+    var body: some View {
+        let progress = tab.swipeProgress
+        let back = progress > 0
+        let amount = min(abs(progress) / BrowserTab.swipeThreshold, 1)
+        let armed = abs(progress) >= BrowserTab.swipeThreshold
+        ZStack {
+            Circle()
+                .fill(Color(white: armed ? 0.22 : 0.3).opacity(0.92))
+            Image(systemName: back ? "arrow.left" : "arrow.right")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundStyle(.white)
+                // Flèche du côté visible du cercle
+                .offset(x: back ? size * 0.18 : -size * 0.18)
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(armed ? 1 : 0.85)
+        // Caché au-delà du bord, puis sort de moitié au plus.
+        .offset(x: (back ? -1 : 1) * (size - size * 0.5 * amount))
+        .opacity(progress == 0 ? 0 : 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: back ? .leading : .trailing)
+        .animation(.spring(duration: 0.18), value: armed)
+        .animation(.interactiveSpring(duration: 0.12), value: progress)
+        .allowsHitTesting(false)
     }
 }
