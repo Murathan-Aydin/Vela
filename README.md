@@ -159,6 +159,11 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 - **Session séparée par espace** (profils d'Arc) : menu « … » de l'espace > Session séparée (activée d'office
   pour les nouveaux espaces). Cookies, connexions et historique propres à l'espace, pour avoir par exemple
   deux comptes Google. Une icône 👤 à côté du nom le signale. Chaque espace a sa propre grille de favoris, dans sa session.
+- **Chrome Web Store** : sur la page d'une extension, bandeau « Ajouter à Vela » (le bouton du site est grisé hors de Chrome).
+- **Localisation des sites** : demandée la première fois, réponse retenue par site (Réglages > Général pour l'oublier).
+- **Navigation privée verrouillée par Touch ID** (Réglages > Général, désactivé d'office) : quand le Mac se verrouille,
+  se met en veille, ou après 5 minutes dans une autre app.
+- **Précédent / suivant en fondu** (geste à deux doigts ou boutons), au lieu du glissement de page.
 - **Mises à jour** (Réglages > Général, ou menu Vela > Rechercher les mises à jour…) : recherche automatique
   une fois par jour (dernière Release GitHub avec un .dmg), installation automatique en option. La nouvelle version
   doit être signée par le même certificat Developer ID ; Vela la remplace et se relance.

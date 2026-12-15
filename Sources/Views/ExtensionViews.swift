@@ -382,3 +382,51 @@ private struct AddExtensionsPane: View {
         Task { await manager.install(from: url) }
     }
 }
+
+/// Sur une page d'extension du Chrome Web Store, qui grise son bouton hors de Chrome : bandeau « Ajouter à Vela ».
+struct WebStoreBanner: View {
+    @ObservedObject private var manager = ExtensionManager.shared
+    let url: URL
+    let id: String
+    @State private var busy = false
+
+    /// Identifiant de l'extension si `url` est une page d'extension du Chrome Web Store.
+    static func extensionID(in url: URL?) -> String? {
+        guard let url, let host = url.host?.lowercased() else { return nil }
+        let isStore = host == "chromewebstore.google.com"
+            || (host == "chrome.google.com" && url.path.hasPrefix("/webstore"))
+        guard isStore, url.path.contains("/detail/") else { return nil }
+        return url.pathComponents.first(where: ExtensionSupport.isChromeID)
+    }
+
+    var body: some View {
+        let installed = manager.installed.contains { $0.chromeID == id }
+        HStack(spacing: 10) {
+            Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(.tint)
+            Text(installed ? "Cette extension est installée dans Vela." : "Cette extension peut s'installer dans Vela.")
+                .font(.callout)
+            Spacer()
+            if installed {
+                Label("Installée", systemImage: "checkmark").foregroundStyle(.green).font(.callout.weight(.medium))
+            } else if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Ajouter à Vela") {
+                    busy = true
+                    Task {
+                        await manager.installFromWebStore(id)
+                        busy = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .padding(.top, 10)
+        .padding(.horizontal, 60)
+    }
+}

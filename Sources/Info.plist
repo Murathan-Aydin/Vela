@@ -21,7 +21,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1</string>
+	<string>1.2</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -45,6 +45,10 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Les sites (Meet, Teams…) peuvent demander la caméra.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Les sites (cartes, météo, magasins proches…) peuvent demander ta position.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Les sites (cartes, météo, magasins proches…) peuvent demander ta position.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Les sites (Meet, Teams…) peuvent demander le micro.</string>
 </dict>

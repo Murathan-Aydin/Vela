@@ -45,16 +45,22 @@ targets:
       properties:
         com.apple.security.device.camera: true
         com.apple.security.device.audio-input: true
+        # Localisation pour les sites qui la demandent (runtime renforcé)
+        com.apple.security.personal-information.location: true
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Vela
+        # Version affichée et comparée par les mises à jour (Updater) : à augmenter à chaque publication.
+        CFBundleShortVersionString: "1.2"
         # Menus système (Fichier, Édition…) en français
         CFBundleDevelopmentRegion: fr
         CFBundleLocalizations: [fr]
         LSApplicationCategoryType: public.app-category.productivity
         NSCameraUsageDescription: Les sites (Meet, Teams…) peuvent demander la caméra.
         NSMicrophoneUsageDescription: Les sites (Meet, Teams…) peuvent demander le micro.
+        NSLocationUsageDescription: Les sites (cartes, météo, magasins proches…) peuvent demander ta position.
+        NSLocationWhenInUseUsageDescription: Les sites (cartes, météo, magasins proches…) peuvent demander ta position.
         # Assistant IA : le LLM local tourne souvent en http (localhost, adresse IP, nom .local).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

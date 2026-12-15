@@ -483,6 +483,14 @@ struct TabContent: View {
                 LoadingBar(progress: tab.progress)
             }
         }
+        // Chrome Web Store : son bouton est grisé hors de Chrome, Vela propose le sien
+        .overlay(alignment: .top) {
+            if let id = WebStoreBanner.extensionID(in: tab.url), let url = tab.url {
+                WebStoreBanner(url: url, id: id)
+                    .id(id)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         // Résumé du lien survolé (la souris reste un moment dessus)
         .overlay(alignment: .topLeading) {
             LinkPreviewOverlay(previewer: store.linkPreviewer, tab: tab)

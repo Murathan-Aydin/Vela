@@ -29,6 +29,7 @@ final class PrivateWindow: NSObject, NSWindowDelegate {
         let tab = BrowserTab(url: url)
         tab.store = store
         tab.privateDataStore = dataStore
+        PrivateLock.shared.start()
         let window = PrivateWindow(tab: tab, store: store)
         open.append(window)
         window.show()
@@ -81,13 +82,17 @@ final class PrivateWindow: NSObject, NSWindowDelegate {
         tab.hibernate()
         Self.open.removeAll { other in other === self }
         // Dernière fenêtre privée fermée : cookies et cache privés oubliés.
-        if Self.open.isEmpty { Self.session = nil }
+        if Self.open.isEmpty {
+            Self.session = nil
+            PrivateLock.shared.reset()
+        }
     }
 }
 
 /// Barre fine (← →, adresse modifiable, recharger) et la page, sur fond sombre : on voit qu'on est en privé.
 private struct PrivateWindowView: View {
     @ObservedObject var tab: BrowserTab
+    @ObservedObject private var lock = PrivateLock.shared
     @State private var address = ""
     @FocusState private var addressFocused: Bool
 
@@ -106,6 +111,7 @@ private struct PrivateWindowView: View {
                         .font(.system(size: 12.5))
                         .focused($addressFocused)
                         .onSubmit(go)
+                        .opacity(lock.isLocked ? 0 : 1)
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 26)
@@ -139,6 +145,12 @@ private struct PrivateWindowView: View {
                         .background(Color(nsColor: .textBackgroundColor))
                 }
             }
+            // Verrouillée (Touch ID) : la page est masquée, pas seulement floutée.
+            .overlay {
+                if lock.isLocked {
+                    LockedPrivateView()
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .padding([.horizontal, .bottom], 6)
         }
@@ -159,5 +171,30 @@ private struct PrivateWindowView: View {
         case .search(let query): tab.load(Omnibox.searchURL(query))
         }
         addressFocused = false
+    }
+}
+
+/// Fenêtre privée verrouillée : un bouton Touch ID, proposé tout de suite quand la fenêtre revient au premier plan.
+private struct LockedPrivateView: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(.purple)
+            Text("Navigation privée verrouillée")
+                .font(.title3.weight(.semibold))
+            Button {
+                PrivateLock.shared.unlock()
+            } label: {
+                Label("Déverrouiller avec Touch ID", systemImage: "touchid")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.purple)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.11))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            PrivateLock.shared.unlock()
+        }
     }
 }

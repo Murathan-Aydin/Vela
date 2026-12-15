@@ -53,6 +53,27 @@ enum WebConfig {
 final class VelaWebView: WKWebView {
     weak var owner: BrowserTab?
 
+    /// Glisser à deux doigts vers la droite / la gauche : précédent / suivant, en fondu (BrowserTab.goBack).
+    /// Seulement si le geste part nettement à l'horizontale et que la page ne défile pas elle-même sur les côtés.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.phase == .began, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
+              abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.5,
+              let owner, !owner.pageScrollsHorizontally,
+              owner.canGoBack || owner.canGoForward else {
+            return super.scrollWheel(with: event)
+        }
+        var done = false
+        event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount],
+                              dampenAmountThresholdMin: owner.canGoForward ? -1 : 0,
+                              max: owner.canGoBack ? 1 : 0) { [weak owner] amount, phase, _, _ in
+            guard !done, phase == .ended else { return }
+            done = true
+            MainActor.assumeIsolated {
+                if amount >= 0.3 { owner?.goBack() } else if amount <= -0.3 { owner?.goForward() }
+            }
+        }
+    }
+
     // Glisser un onglet de la barre latérale sur la page : écran partagé (comme Arc).
     // Les autres glisser (texte, fichiers, liens) restent à la page.
 
@@ -197,6 +218,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var hoveredLink: URL?
 
     var lastActive = Date()
+    /// La page défile horizontalement : le geste ← → à deux doigts lui est laissé.
+    var pageScrollsHorizontally = false
+    /// Fondu de précédent/suivant en cours : la page réapparaît au plus tard à cette échéance.
+    private var fadeRestore: DispatchWorkItem?
     /// Historique ← → et position, gardés pendant la veille (et entre deux lancements).
     var savedState: Data?
     weak var store: BrowserStore?
@@ -265,7 +290,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         (wv as? VelaWebView)?.owner = self
         wv.navigationDelegate = self
         wv.uiDelegate = self
-        wv.allowsBackForwardNavigationGestures = true
+        // Geste ← → à deux doigts géré par Vela (VelaWebView.scrollWheel) : fondu au lieu du glissement de WebKit.
+        wv.allowsBackForwardNavigationGestures = false
         wv.allowsMagnification = true
         wv.isInspectable = true   // clic droit > Inspecter l'élément
 
@@ -381,8 +407,37 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func reload() { webView?.reload() }
     func stop() { webView?.stopLoading() }
-    func goBack() { webView?.goBack() }
-    func goForward() { webView?.goForward() }
+    func goBack() { fadeNavigate { $0.goBack() } }
+    func goForward() { fadeNavigate { $0.goForward() } }
+
+    /// Précédent / suivant en fondu (comme Arc) plutôt qu'avec le glissement de page de WebKit :
+    /// la page s'efface, la précédente apparaît dès qu'elle est affichée (didCommit), ou au plus tard après 0,6 s.
+    private func fadeNavigate(_ go: @escaping (WKWebView) -> Void) {
+        guard let wv = webView else { return }
+        fadeRestore?.cancel()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            wv.animator().alphaValue = 0
+        }, completionHandler: { [weak self, weak wv] in
+            MainActor.assumeIsolated {
+                guard let self, let wv else { return }
+                go(wv)
+                let restore = DispatchWorkItem { [weak self] in self?.fadeIn() }
+                self.fadeRestore = restore
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: restore)
+            }
+        })
+    }
+
+    private func fadeIn() {
+        fadeRestore?.cancel()
+        fadeRestore = nil
+        guard let wv = webView, wv.alphaValue < 1 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            wv.animator().alphaValue = 1
+        }
+    }
 
     func zoom(by delta: CGFloat) {
         guard let wv = webView else { return }
@@ -581,7 +636,19 @@ extension BrowserTab: WKNavigationDelegate {
         store?.downloads.track(download)
     }
 
+    /// Nouvelle page affichée : fin du fondu de précédent/suivant.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if fadeRestore != nil { fadeIn() }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // La page défile-t-elle sur les côtés ? Alors le geste à deux doigts lui revient (pas de précédent).
+        webView.evaluateJavaScript(
+            "(() => { const e = document.scrollingElement || document.documentElement; "
+            + "return e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).overflowX !== 'hidden'; })()"
+        ) { [weak self] result, _ in
+            MainActor.assumeIsolated { self?.pageScrollsHorizontally = (result as? Bool) ?? false }
+        }
         // Navigation privée : ni historique, ni icônes enregistrées, ni extensions.
         guard !isPrivate else { return }
         if let url = webView.url {
@@ -613,6 +680,17 @@ extension BrowserTab: WKUIDelegate {
     func webViewDidClose(_ webView: WKWebView) {
         if isPrivate { webView.window?.close(); return }
         store?.close(self)
+    }
+
+    /// Localisation demandée par la page (méthode interne de WebKit, celle qu'utilise Safari) :
+    /// sans elle, WebKit refuse toujours. Vela demande, puis retient la réponse par site (SiteLocation).
+    @objc(_webView:requestGeolocationPermissionForFrame:decisionHandler:)
+    func _webView(_ webView: WKWebView, requestGeolocationPermissionFor frame: WKFrameInfo,
+                  decisionHandler: @escaping (Bool) -> Void) {
+        let origin = frame.securityOrigin
+        let text = origin.port == 0 ? "\(origin.protocol)://\(origin.host)"
+                                    : "\(origin.protocol)://\(origin.host):\(origin.port)"
+        SiteLocation.shared.request(origin: text, in: webView, remember: !isPrivate, decision: decisionHandler)
     }
 
     /// Survol d'un lien (méthode interne de WebKit, celle qu'utilise Safari pour sa barre d'état).

@@ -56,6 +56,8 @@ private struct GeneralSettings: View {
                      + "fenêtre comme Little Arc : « Ouvrir dans Vela » l'envoie dans la fenêtre principale.")
             }
             SiteNotificationsSection()
+            SiteLocationSection()
+            PrivateBrowsingSection()
             UpdatesSection()
             Section {
                 LabeledContent("Importer depuis un navigateur") {
@@ -107,6 +109,57 @@ private struct SiteNotificationsSection: View {
                  + "mis en veille). Un clic ouvre l'onglet.")
         }
         .onAppear { decisions = WebNotifications.shared.decisions }
+    }
+}
+
+/// Sites autorisés ou non à connaître ta position.
+private struct SiteLocationSection: View {
+    @State private var decisions = SiteLocation.shared.decisions
+
+    var body: some View {
+        Section {
+            if decisions.isEmpty {
+                Text("Aucun site pour l'instant").foregroundStyle(.secondary)
+            }
+            ForEach(decisions.keys.sorted(), id: \.self) { origin in
+                HStack {
+                    Text(URL(string: origin)?.host ?? origin)
+                    Spacer()
+                    Text(decisions[origin] == true ? "Autorisé" : "Refusé")
+                        .foregroundStyle(decisions[origin] == true ? .green : .secondary)
+                    Button {
+                        SiteLocation.shared.forget(origin)
+                        decisions = SiteLocation.shared.decisions
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Oublier : le site redemandera")
+                }
+            }
+        } header: {
+            Text("Localisation des sites")
+        } footer: {
+            Text("Cartes, météo, magasins proches… demandent ta position la première fois. macOS demande aussi, une "
+                 + "seule fois, d'autoriser Vela (Réglages Système > Confidentialité > Service de localisation).")
+        }
+        .onAppear { decisions = SiteLocation.shared.decisions }
+    }
+}
+
+/// Navigation privée : verrouillage par Touch ID quand tu t'absentes.
+private struct PrivateBrowsingSection: View {
+    @AppStorage(PrivateLock.enabledKey) private var locked = false
+
+    var body: some View {
+        Section {
+            Toggle("Exiger Touch ID pour revoir les fenêtres privées", isOn: $locked)
+        } header: {
+            Text("Navigation privée")
+        } footer: {
+            Text("Les fenêtres privées se verrouillent quand le Mac se verrouille ou se met en veille, ou après "
+                 + "5 minutes passées dans une autre app. Touch ID (ou le mot de passe du Mac) les déverrouille.")
+        }
     }
 }
 
