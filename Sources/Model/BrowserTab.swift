@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import Combine
 import WebKit
@@ -229,6 +230,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var hoveredLink: URL?
 
     var lastActive = Date()
+    /// Voile flou posé sur la page pendant précédent / suivant.
+    @Published private(set) var navigationVeil = false
     /// La page défile horizontalement : le geste ← → à deux doigts lui est laissé.
     var pageScrollsHorizontally = false
     /// Geste ← → en cours : > 0 vers précédent, < 0 vers suivant (de -1 à 1). L'indicateur du bord le suit.
@@ -482,32 +485,30 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func goBack() { fadeNavigate { $0.goBack() } }
     func goForward() { fadeNavigate { $0.goForward() } }
 
-    /// Précédent / suivant en fondu (comme Arc) plutôt qu'avec le glissement de page de WebKit :
-    /// la page s'efface, la précédente apparaît dès qu'elle est affichée (didCommit), ou au plus tard après 0,6 s.
+    /// Précédent / suivant en flou (verre dépoli posé sur la page, comme les panneaux de macOS) plutôt qu'avec
+    /// le glissement de page de WebKit : la page se floute, la précédente se charge dessous, puis le flou se dissipe
+    /// dès qu'elle est affichée (didCommit), ou au plus tard après 0,6 s. Le flou est fait par le système sur un
+    /// calque à part : la page elle-même n'est pas recalculée à chaque image.
     private func fadeNavigate(_ go: @escaping (WKWebView) -> Void) {
         guard let wv = webView else { return }
         fadeRestore?.cancel()
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
-            wv.animator().alphaValue = 0
-        }, completionHandler: { [weak self, weak wv] in
-            MainActor.assumeIsolated {
-                guard let self, let wv else { return }
-                go(wv)
-                let restore = DispatchWorkItem { [weak self] in self?.fadeIn() }
-                self.fadeRestore = restore
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: restore)
-            }
-        })
+        withAnimation(.easeOut(duration: 0.12)) { navigationVeil = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak wv] in
+            guard let self, let wv else { return }
+            go(wv)
+            let restore = DispatchWorkItem { [weak self] in self?.fadeIn() }
+            self.fadeRestore = restore
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: restore)
+        }
     }
 
     private func fadeIn() {
         fadeRestore?.cancel()
         fadeRestore = nil
-        guard let wv = webView, wv.alphaValue < 1 else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            wv.animator().alphaValue = 1
+        guard navigationVeil else { return }
+        // Petit délai : la nouvelle page a le temps de se dessiner sous le voile.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            withAnimation(.easeInOut(duration: 0.25)) { self?.navigationVeil = false }
         }
     }
 

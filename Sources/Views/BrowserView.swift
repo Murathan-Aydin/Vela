@@ -495,6 +495,14 @@ struct TabContent: View {
                 LoadingBar(progress: tab.progress)
             }
         }
+        // Précédent / suivant : voile de verre dépoli le temps du changement de page
+        .overlay {
+            if tab.navigationVeil {
+                Rectangle().fill(.ultraThinMaterial)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
         // Geste ← → : cercle fléché au bord de la page (comme Arc)
         .overlay { SwipeIndicator(tab: tab) }
         // Chrome Web Store : son bouton est grisé hors de Chrome, Vela propose le sien
