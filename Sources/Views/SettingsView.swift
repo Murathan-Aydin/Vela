@@ -56,6 +56,7 @@ private struct GeneralSettings: View {
                      + "fenêtre comme Little Arc : « Ouvrir dans Vela » l'envoie dans la fenêtre principale.")
             }
             SiteNotificationsSection()
+            UpdatesSection()
             Section {
                 LabeledContent("Importer depuis un navigateur") {
                     Button("Importer…") { store.showImport = true }
@@ -106,6 +107,56 @@ private struct SiteNotificationsSection: View {
                  + "mis en veille). Un clic ouvre l'onglet.")
         }
         .onAppear { decisions = WebNotifications.shared.decisions }
+    }
+}
+
+/// Mises à jour : recherche automatique (une fois par jour, au lancement) et bouton pour chercher tout de suite.
+private struct UpdatesSection: View {
+    @ObservedObject private var updater = Updater.shared
+    @AppStorage(Updater.autoCheckKey) private var autoCheck = true
+    @AppStorage(Updater.autoInstallKey) private var autoInstall = false
+
+    var body: some View {
+        Section {
+            Toggle("Rechercher automatiquement les mises à jour", isOn: $autoCheck)
+            Toggle("Installer automatiquement les mises à jour", isOn: $autoInstall)
+                .disabled(!autoCheck)
+            LabeledContent("Version \(Updater.currentVersion)") {
+                HStack {
+                    status
+                    if case .available = updater.state {
+                        Button("Installer") { Task { await updater.install() } }
+                    }
+                    Button("Rechercher maintenant") { Task { await updater.check(userInitiated: true) } }
+                        .disabled(busy)
+                }
+            }
+        } header: {
+            Text("Mises à jour")
+        } footer: {
+            if let last = updater.lastCheck {
+                Text("Dernière recherche : \(last.formatted(date: .abbreviated, time: .shortened)).")
+            }
+        }
+    }
+
+    private var busy: Bool {
+        switch updater.state {
+        case .checking, .downloading, .installing: true
+        default: false
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch updater.state {
+        case .checking: ProgressView().controlSize(.small)
+        case .upToDate: Text("À jour").foregroundStyle(.secondary)
+        case .available(let release): Text("\(release.version) disponible").foregroundStyle(.tint)
+        case .downloading: Text("Téléchargement…").foregroundStyle(.secondary)
+        case .installing: Text("Installation…").foregroundStyle(.secondary)
+        case .failed: Text("Échec").foregroundStyle(.orange)
+        case .idle: EmptyView()
+        }
     }
 }
 

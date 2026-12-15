@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Clic sur une notification d'un site : ouvre son onglet (WebNotifications).
         UNUserNotificationCenter.current().delegate = WebNotifications.shared
+        Updater.shared.checkAtLaunchIfNeeded()
     }
 
     /// Ouvre une fenêtre du navigateur (fourni par la première fenêtre affichée).

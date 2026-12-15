@@ -24,3 +24,12 @@ struct MigrationTests {
         #expect(LegacyMigration.movingExtensionPaths(Data("pas du json".utf8)) == nil)
     }
 }
+
+@Suite struct UpdaterTests {
+    @Test("Comparaison des numéros de version") func versions() {
+        #expect(Updater.isNewer("1.1", than: "1.0"))
+        #expect(Updater.isNewer("1.10", than: "1.9"))
+        #expect(!Updater.isNewer("1.1.0", than: "1.1"))
+        #expect(!Updater.isNewer("1.0", than: "1.2"))
+    }
+}

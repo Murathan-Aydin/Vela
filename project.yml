@@ -72,6 +72,7 @@ targets:
     sources:
       - path: Tests
       - path: Sources/Model/Omnibox.swift
+      - path: Sources/Model/Updater.swift
       - path: Sources/Model/Persistence.swift
       - path: Sources/Model/Migration.swift
       - path: Sources/Model/BrowserImport.swift

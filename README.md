@@ -159,6 +159,9 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 - **Session séparée par espace** (profils d'Arc) : menu « … » de l'espace > Session séparée (activée d'office
   pour les nouveaux espaces). Cookies, connexions et historique propres à l'espace, pour avoir par exemple
   deux comptes Google. Une icône 👤 à côté du nom le signale. Chaque espace a sa propre grille de favoris, dans sa session.
+- **Mises à jour** (Réglages > Général, ou menu Vela > Rechercher les mises à jour…) : recherche automatique
+  une fois par jour (dernière Release GitHub avec un .dmg), installation automatique en option. La nouvelle version
+  doit être signée par le même certificat Developer ID ; Vela la remplace et se relance.
 - **Extensions** (Réglages ⌘, > Extensions, présenté comme dans Safari) : extensions Chrome reprises d'Arc, Dia ou Chrome en un clic,
   Chrome Web Store (lien), dossier/.zip/.crx, ou extension Safari d'une app (Bitwarden…).
   Vela adapte les extensions Chrome à WebKit et relie la messagerie native comme Chrome :

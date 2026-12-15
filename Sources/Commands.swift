@@ -10,6 +10,9 @@ struct BrowserCommands: Commands {
     private var store: BrowserStore { focused ?? primary }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Rechercher les mises à jour…") { Task { await Updater.shared.check(userInitiated: true) } }
+        }
         CommandGroup(replacing: .newItem) {
             Button("Nouvelle fenêtre") { openWindow(id: "browser") }
                 .keyboardShortcut("n")
