@@ -874,6 +874,8 @@ struct SwipeIndicator: View {
             SwipeEdgeCircle(back: false, amount: max(-tab.swipeProgress, 0))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         }
+        // Coupé aux bords de la page (pas de la fenêtre) : la partie cachée du cercle ne déborde pas sur la marge.
+        .clipped()
         .allowsHitTesting(false)
     }
 }
