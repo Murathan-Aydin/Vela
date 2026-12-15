@@ -5,6 +5,7 @@ import WebKit
 struct BrowserView: View {
     @EnvironmentObject private var store: BrowserStore
     @EnvironmentObject private var layout: SidebarLayout
+    @AppStorage(BrowserView.edgeToEdgeKey) private var edgeToEdge = false
 
     /// Mesures d'Arc : en-tête de la barre latérale centré à 23,5 pt du haut de la fenêtre (boutons de la fenêtre,
     /// bouton de la barre latérale, précédent / suivant / recharger), page en carte à 10 pt des bords.
@@ -15,6 +16,8 @@ struct BrowserView: View {
     static let pageInset: CGFloat = 10
     /// Barre flottante (barre latérale masquée) : écart avec les bords de la fenêtre (Arc : 5 pt).
     static let floatingInset: CGFloat = 5
+    /// Réglage « Page bord à bord » : ni marge, ni coins arrondis, ni ombre autour de la page.
+    static let edgeToEdgeKey = "page.edgeToEdge"
     /// Repère de la fenêtre, pour placer l'aperçu d'un onglet à côté de sa ligne.
     static let space = "browser"
 
@@ -147,13 +150,13 @@ struct BrowserView: View {
 
     private var webArea: some View {
         let docked = !layout.compact
-        let inset = arcChrome ? Self.pageInset : 8
+        let inset: CGFloat = edgeToEdge ? 0 : (arcChrome ? Self.pageInset : 8)
         // Assistant IA (⌘J) : un panneau à droite de la page, de la même hauteur.
         return HStack(spacing: 8) {
             WebArea()
             AssistantSlot(assistant: store.assistant)
         }
-            .padding(.top, arcChrome ? Self.pageInset : 0)
+            .padding(.top, arcChrome ? inset : 0)
             .padding(.bottom, inset)
             .padding(.leading, docked && !layout.onRight ? 0 : inset)
             .padding(.trailing, docked && layout.onRight ? 0 : inset)
@@ -275,6 +278,7 @@ struct WebArea: View {
 /// La « carte » arrondie qui contient une page.
 struct PageCard: View {
     @EnvironmentObject private var store: BrowserStore
+    @AppStorage(BrowserView.edgeToEdgeKey) private var edgeToEdge = false
     let tab: BrowserTab?
     /// Écran partagé : liseré de la couleur de l'espace autour de la page active (comme Arc).
     var focused = false
@@ -291,7 +295,7 @@ struct PageCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(showsPage ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 10, style: .continuous))
         .overlay {
             if focused {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -301,7 +305,7 @@ struct PageCard: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.06))
             }
         }
-        .shadow(color: .black.opacity(showsPage ? 0.2 : 0), radius: 5, y: 1)
+        .shadow(color: .black.opacity(showsPage && !edgeToEdge ? 0.2 : 0), radius: 5, y: 1)
         .overlay {
             if let tab, let target = store.splitDropTarget, target.paneID == tab.id {
                 SplitDropHighlight(side: target.side, color: Color(hex: store.space.color))
@@ -762,39 +766,65 @@ struct AssistantSlot: View {
     var body: some View {
         if assistant.isOpen {
             AssistantPanel(assistant: assistant)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .modifier(FadeInFromTrailing())
         }
+    }
+}
+
+/// Apparition du panneau : léger glissement et fondu du panneau seul (décalage visuel, sans effet sur la mise en page).
+private struct FadeInFromTrailing: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(x: shown ? 0 : 24)
+            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
     }
 }
 
 /// Indicateur du geste ← → (comme Arc) : un cercle sombre avec une flèche sort du bord gauche (précédent)
 /// ou droit (suivant) en suivant le doigt ; il grossit quand relâcher changera de page.
+/// Deux cercles distincts, chacun accroché à son bord : aucun ne traverse la page.
 struct SwipeIndicator: View {
     @ObservedObject var tab: BrowserTab
-    private let size: CGFloat = 100
 
     var body: some View {
-        let progress = tab.swipeProgress
-        let back = progress > 0
-        let amount = min(abs(progress) / BrowserTab.swipeThreshold, 1)
-        let armed = abs(progress) >= BrowserTab.swipeThreshold
         ZStack {
-            Circle()
-                .fill(Color(white: armed ? 0.22 : 0.3).opacity(0.92))
+            SwipeEdgeCircle(back: true, amount: max(tab.swipeProgress, 0))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            SwipeEdgeCircle(back: false, amount: max(-tab.swipeProgress, 0))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct SwipeEdgeCircle: View {
+    let back: Bool
+    /// Avancée du geste de ce côté (0 : caché).
+    let amount: CGFloat
+    private let size: CGFloat = 100
+    /// Part du cercle visible quand le seuil est atteint.
+    private let shown: CGFloat = 0.62
+
+    var body: some View {
+        let reach = min(amount / BrowserTab.swipeThreshold, 1)
+        let armed = amount >= BrowserTab.swipeThreshold
+        // Partie visible du cercle, où se centre la flèche.
+        let visible = size * shown
+        ZStack {
+            Circle().fill(Color(white: armed ? 0.2 : 0.3).opacity(0.92))
             Image(systemName: back ? "arrow.left" : "arrow.right")
                 .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(.white)
-                // Flèche du côté visible du cercle
-                .offset(x: back ? size * 0.18 : -size * 0.18)
+                .offset(x: (back ? 1 : -1) * (size / 2 - visible / 2))
         }
         .frame(width: size, height: size)
-        .scaleEffect(armed ? 1 : 0.85)
-        // Caché au-delà du bord, puis sort de moitié au plus.
-        .offset(x: (back ? -1 : 1) * (size - size * 0.5 * amount))
-        .opacity(progress == 0 ? 0 : 1)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: back ? .leading : .trailing)
+        .scaleEffect(armed ? 1 : 0.88, anchor: back ? .leading : .trailing)
+        // Caché derrière le bord, il sort jusqu'à montrer `shown` de lui-même.
+        .offset(x: (back ? -1 : 1) * (size - visible * reach))
+        .opacity(amount > 0 ? 1 : 0)
         .animation(.spring(duration: 0.18), value: armed)
-        .animation(.interactiveSpring(duration: 0.12), value: progress)
-        .allowsHitTesting(false)
     }
 }

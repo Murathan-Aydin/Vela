@@ -216,9 +216,18 @@ private struct UpdatesSection: View {
 private struct AppearanceSettings: View {
     @EnvironmentObject private var layout: SidebarLayout
     @AppStorage(VisualEffect.transparencyKey) private var transparency = true
+    @AppStorage(BrowserView.edgeToEdgeKey) private var edgeToEdge = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Page bord à bord", isOn: $edgeToEdge)
+            } header: {
+                Text("Page")
+            } footer: {
+                Text("La page occupe toute la fenêtre : plus de cadre coloré, de coins arrondis ni d'ombre autour. "
+                     + "Avec le mode compact (⌘S), seule la page reste visible.")
+            }
             Section {
                 Picker("Position", selection: $layout.onRight) {
                     Text("À gauche").tag(false)

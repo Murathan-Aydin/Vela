@@ -161,7 +161,9 @@ final class Assistant: ObservableObject {
     // MARK: - Panneau
 
     func toggle() {
-        withAnimation(.spring(duration: 0.3)) { isOpen.toggle() }
+        // Sans animation de mise en page : faire varier la largeur de la page à chaque image oblige le moteur web
+        // à tout remettre en page (jusqu'à 5 images/s sur un gros site). Le panneau apparaît seul en fondu.
+        isOpen.toggle()
         if isOpen && models.isEmpty { Task { await refreshModels() } }
         // Panneau fermé : le modèle local est libéré peu après (s'il ne sert pas entre-temps).
         if !isOpen { scheduleModelUnload(after: 30) }
