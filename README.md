@@ -15,12 +15,15 @@ open Vela.xcodeproj
 
 Dans Xcode, lance la cible **Vela** (⌘R). L'app est signée avec le certificat « Apple Development » gratuit (voir `project.yml`).
 
-Pour l'installer dans Applications :
+Pour l'installer dans Applications (ferme Vela, la remplace et la relance) :
 
 ```bash
-xcodebuild -project Vela.xcodeproj -scheme Vela -configuration Release -derivedDataPath build.noindex build
-ditto build.noindex/Build/Products/Release/Vela.app /Applications/Vela.app
+scripts/install.sh
 ```
+
+Le script signe avec le certificat « Developer ID Application » s'il est dans le trousseau (compte développeur
+payant : Xcode > Réglages > Comptes > Gérer les certificats > + > Developer ID Application), sinon avec
+« Apple Development ». 1Password n'accepte de relier son extension qu'à un navigateur signé Developer ID.
 
 Au premier lancement, Vela reprend les données de l'ancien nom (Nav) : voir `Sources/Model/Migration.swift`.
 Pour l'avoir hors de Xcode : *Product > Archive*, ou copie `Vela.app` depuis le dossier Products dans /Applications.

@@ -11,8 +11,9 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    # Signé avec le certificat « Apple Development » (gratuit, lié à ton identifiant Apple) plutôt qu'en
-    # « Sign to Run Locally » : 1Password vérifie la signature d'une app avant de la remplir (⌘\).
+    # Signé avec le certificat « Apple Development » (gratuit, lié à ton identifiant Apple) pour ⌘R dans Xcode.
+    # scripts/install.sh passe au certificat « Developer ID Application » (compte payant) dès qu'il est dans le
+    # trousseau : l'extension 1Password n'accepte que les navigateurs signés Developer ID.
     DEVELOPMENT_TEAM: L266993242
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: Apple Development

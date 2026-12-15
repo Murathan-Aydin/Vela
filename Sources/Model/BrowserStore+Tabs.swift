@@ -7,6 +7,7 @@ extension BrowserStore {
     // MARK: - Onglets
 
     func select(_ tab: BrowserTab) {
+        tab.clearNews()
         if peek != nil && tab !== peek { closePeek() }
         if tab !== currentTab { findVisible = false }
         let previous = currentTab

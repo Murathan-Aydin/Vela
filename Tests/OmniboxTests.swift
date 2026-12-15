@@ -69,4 +69,12 @@ struct OmniboxTests {
         #expect(!Omnibox.isSearchResults(URL(string: "https://ma-dev.fr/")))
         #expect(!Omnibox.isSearchResults(URL(string: "https://duckduckgo.com/")))
     }
+
+    @Test("Non-lus dans le titre : Gmail, Slack, Outlook ; pas de compteur sinon")
+    func unreadInTitle() {
+        #expect(Omnibox.unreadCount(inTitle: "Boîte de réception (3) - murathan@gmail.com - Gmail") == 3)
+        #expect(Omnibox.unreadCount(inTitle: "(12) Slack | général") == 12)
+        #expect(Omnibox.unreadCount(inTitle: "Courrier – Outlook (5+)") == 5)
+        #expect(Omnibox.unreadCount(inTitle: "Boîte de réception - murathan@gmail.com - Gmail") == nil)
+    }
 }

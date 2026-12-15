@@ -103,7 +103,7 @@ final class SidebarLayout: ObservableObject {
                     self?.scheduleHide()
                 }
             },
-            // Même chose pour les panneaux (1Password, contrôles du site, téléchargements) : la souris y entre,
+            // Même chose pour les panneaux (contrôles du site, téléchargements) : la souris y entre,
             // la barre ne doit pas se refermer et les laisser flotter seuls au-dessus de la page.
             center.addObserver(forName: NSPopover.willShowNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.hideTask?.cancel() }

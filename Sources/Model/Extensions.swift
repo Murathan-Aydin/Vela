@@ -125,9 +125,10 @@ final class ExtensionManager: NSObject, ObservableObject {
         let id = UUID().uuidString
         let destination = Self.directory.appendingPathComponent(id, isDirectory: true)
         do {
-            try Self.unpack(source, to: destination)
+            let crxID = try Self.unpack(source, to: destination)
             let root = Self.manifestRoot(in: destination) ?? destination
-            let chromeID = ExtensionSupport.chromeID(manifestAt: root)
+            // Manifeste (extensions reprises de Chrome, Arc…), sinon en-tête du .crx (Chrome Web Store).
+            let chromeID = ExtensionSupport.chromeID(manifestAt: root) ?? crxID
             if let chromeID, let existing = installed.first(where: { item in item.chromeID == chromeID }) {
                 try? FileManager.default.removeItem(at: destination)
                 alert("« \(existing.name) » est déjà installée", detail: "Supprime-la d'abord pour la réinstaller.")
@@ -323,16 +324,18 @@ final class ExtensionManager: NSObject, ObservableObject {
         webView.load(URLRequest(url: url))
     }
 
-    /// Dossier, .zip ou .crx → dossier `destination`.
-    private static func unpack(_ source: URL, to destination: URL) throws {
+    /// Dossier, .zip ou .crx → dossier `destination`. Renvoie l'identifiant Chrome écrit dans l'en-tête du .crx.
+    @discardableResult
+    private static func unpack(_ source: URL, to destination: URL) throws -> String? {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         fm.fileExists(atPath: source.path, isDirectory: &isDirectory)
         if isDirectory.boolValue {
             try fm.copyItem(at: source, to: destination)
-            return
+            return nil
         }
         var zip = source
+        var crxID: String?
         if source.pathExtension.lowercased() == "crx" {
             // CRX3 : « Cr24 », version, taille de l'en-tête, en-tête, puis un .zip ordinaire.
             let data = try Data(contentsOf: source)
@@ -340,6 +343,7 @@ final class ExtensionManager: NSObject, ObservableObject {
             let headerSize = data.subdata(in: 8..<12).withUnsafeBytes { raw in raw.loadUnaligned(as: UInt32.self) }
             let start = 12 + Int(UInt32(littleEndian: headerSize))
             guard start < data.count else { throw CocoaError(.fileReadCorruptFile) }
+            crxID = ExtensionSupport.chromeID(crxHeader: data.subdata(in: 12..<start))
             zip = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
             try data.subdata(in: start..<data.count).write(to: zip)
         }
@@ -351,6 +355,7 @@ final class ExtensionManager: NSObject, ObservableObject {
         try unzip.run()
         unzip.waitUntilExit()
         guard unzip.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return crxID
     }
 
     /// Le manifest.json peut être dans un sous-dossier de l'archive.

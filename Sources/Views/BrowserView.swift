@@ -294,8 +294,16 @@ struct PageCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(showsPage ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 10, style: .continuous))
+        // Arrondi : la page est découpée par son propre calque (WebContainerView, cas rapide de Core Animation).
+        // Un clipShape SwiftUI ici forçait un rendu hors écran de la page à chaque image.
+        .modifier(RoundedClip(enabled: !showsPage && !edgeToEdge))
+        // Ombre portée par une forme simple derrière la page, pas par la page elle-même : sinon Core Animation
+        // recalcule la silhouette de la page à chaque image (saccades sur les vidéos, animations, défilement).
+        .background {
+            RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 10, style: .continuous)
+                .fill(showsPage ? Color(nsColor: .textBackgroundColor) : Color.primary.opacity(0.03))
+                .shadow(color: .black.opacity(showsPage && !edgeToEdge ? 0.2 : 0), radius: 5, y: 1)
+        }
         .overlay {
             if focused {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -305,7 +313,6 @@ struct PageCard: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.06))
             }
         }
-        .shadow(color: .black.opacity(showsPage && !edgeToEdge ? 0.2 : 0), radius: 5, y: 1)
         .overlay {
             if let tab, let target = store.splitDropTarget, target.paneID == tab.id {
                 SplitDropHighlight(side: target.side, color: Color(hex: store.space.color))
@@ -470,13 +477,14 @@ private struct SplitPaneMenu: View {
 }
 
 struct TabContent: View {
+    @AppStorage(BrowserView.edgeToEdgeKey) private var edgeToEdge = false
     @EnvironmentObject private var store: BrowserStore
     @ObservedObject var tab: BrowserTab
 
     var body: some View {
         ZStack(alignment: .top) {
             if let webView = tab.webView {
-                WebContainer(webView: webView)
+                WebContainer(webView: webView, cornerRadius: edgeToEdge ? 0 : 10)
             } else if tab.url != nil {
                 Color.clear.onAppear { tab.ensureWebView() }
             } else {
@@ -542,6 +550,8 @@ struct LoadingBar: View {
 /// Des contraintes remettaient la page sur toute la surface, par-dessus l'inspecteur.
 struct WebContainer: NSViewRepresentable {
     let webView: WKWebView
+    /// Coins de la page (0 : page bord à bord).
+    var cornerRadius: CGFloat = 10
 
     func makeNSView(context: Context) -> WebContainerView {
         let container = WebContainerView()
@@ -554,6 +564,7 @@ struct WebContainer: NSViewRepresentable {
 
     func updateNSView(_ container: WebContainerView, context: Context) {
         container.webView = webView
+        if container.cornerRadius != cornerRadius { container.cornerRadius = cornerRadius }
         // Un conteneur plus récent existe (l'aperçu s'efface pendant que l'onglet s'affiche) : on n'y touche pas,
         // même s'il n'est pas encore à l'écran.
         if let holder = WebContainerView.holders.object(forKey: webView), holder !== container { return }
@@ -566,6 +577,23 @@ final class WebContainerView: NSView {
     /// Page → conteneur qui doit l'afficher.
     static let holders = NSMapTable<WKWebView, WebContainerView>.weakToWeakObjects()
     weak var webView: WKWebView?
+
+    /// Coins arrondis de la page, découpés par le calque (rapide) plutôt que par SwiftUI (rendu hors écran).
+    var cornerRadius: CGFloat = 10 {
+        didSet { applyCorners() }
+    }
+
+    private func applyCorners() {
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = cornerRadius > 0
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        applyCorners()
+    }
 
     func adopt() {
         guard let webView, webView.superview !== self else { return }
@@ -713,7 +741,7 @@ struct TabPreviewCard: View {
         GeometryReader { geo in
             let row = request.rowFrame
             let x = onRight ? row.minX - Self.gap - Self.width : row.maxX + Self.gap
-            let height: CGFloat = tab.thumbnail == nil ? 64 : 64 + Self.width * 0.62
+            let height: CGFloat = (tab.thumbnail == nil ? 64 : 64 + Self.width * 0.62) + (news == nil ? 0 : 64)
             let y = min(max(8, row.midY - height / 2), max(8, geo.size.height - height - 8))
             card
                 .frame(width: Self.width)
@@ -722,8 +750,34 @@ struct TabPreviewCard: View {
         .allowsHitTesting(false)
     }
 
+    /// Dernière notification de moins d'un jour : montrée en haut de l'aperçu (comme Arc).
+    private var news: BrowserTab.News? {
+        guard let news = tab.lastNews, Date().timeIntervalSince(news.date) < 86_400 else { return nil }
+        return news
+    }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let news {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(news.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(news.date, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(news.body)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
             if let image = tab.thumbnail {
                 Image(nsImage: image)
                     .resizable()
@@ -756,6 +810,30 @@ struct TabPreviewCard: View {
         .cardBackground(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
+    }
+}
+
+/// Découpe arrondie SwiftUI, seulement quand il n'y a pas de page (la page, elle, est découpée par son calque).
+private struct RoundedClip: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            content
+        }
+    }
+}
+
+/// Petit point rouge des nouveautés (favoris, onglets).
+struct NewsDot: View {
+    var body: some View {
+        Circle()
+            .fill(Color.red)
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor).opacity(0.9), lineWidth: 1.5))
+            .accessibilityLabel("Nouveau")
     }
 }
 

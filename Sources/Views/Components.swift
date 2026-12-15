@@ -129,13 +129,13 @@ struct IconButton: View {
 }
 
 extension View {
-    /// Fond opaque des panneaux (1Password, contrôles du site, téléchargements) : le verre par défaut laissait
+    /// Fond opaque des panneaux (contrôles du site, téléchargements) : le verre par défaut laissait
     /// passer les couleurs de la page et rendait le texte illisible.
     func opaquePopoverBackground() -> some View {
         presentationBackground(Color(nsColor: .windowBackgroundColor))
     }
 
-    /// Fond des cartes posées sur la page (suggestions 1Password, ⌘T, ⌘F, lien survolé, messages).
+    /// Fond des cartes posées sur la page (⌘T, ⌘F, lien survolé, messages).
     /// Un simple matériau prend la couleur de la page dessous : sur une page claire avec le Mac en sombre,
     /// le gris du texte secondaire se confondait avec le fond. Une couche opaque par-dessus le flou
     /// garde le contraste du thème, quelle que soit la page ou la couleur de l'espace.

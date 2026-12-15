@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// Outils pour faire tourner des extensions Chrome dans WebKit.
 enum ExtensionSupport {
@@ -14,10 +15,51 @@ enum ExtensionSupport {
               let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let key = manifest["key"] as? String,
               let der = Data(base64Encoded: key.replacingOccurrences(of: "\n", with: "")) else { return nil }
-        let letters = Array("abcdefghijklmnop")
-        return SHA256.hash(data: der).prefix(16).map { byte in
-            String([letters[Int(byte >> 4)], letters[Int(byte & 0x0F)]])
-        }.joined()
+        return letters(SHA256.hash(data: der).prefix(16))
+    }
+
+    /// Identifiant Chrome écrit dans l'en-tête d'un .crx (CRX3). Les extensions du Chrome Web Store n'ont pas
+    /// de « key » dans leur manifeste : Chrome lit leur identifiant ici.
+    /// En-tête (protobuf) : champ 10000 = données signées, dont le champ 1 = les 16 octets de l'identifiant.
+    static func chromeID(crxHeader header: Data) -> String? {
+        guard let signed = protobufField(10000, in: [UInt8](header)),
+              let id = protobufField(1, in: signed), id.count == 16 else { return nil }
+        return letters(id)
+    }
+
+    /// Octets → lettres a à p (une lettre par demi-octet), comme Chrome.
+    private static func letters<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+        let alphabet = Array("abcdefghijklmnop")
+        return bytes.map { byte in String([alphabet[Int(byte >> 4)], alphabet[Int(byte & 0x0F)]]) }.joined()
+    }
+
+    /// Contenu du premier champ « octets » portant ce numéro dans un message protobuf.
+    private static func protobufField(_ number: UInt64, in bytes: [UInt8]) -> [UInt8]? {
+        var i = 0
+        func varint() -> UInt64? {
+            var value: UInt64 = 0, shift: UInt64 = 0
+            while i < bytes.count, shift < 64 {
+                let byte = bytes[i]; i += 1
+                value |= UInt64(byte & 0x7F) << shift
+                if byte & 0x80 == 0 { return value }
+                shift += 7
+            }
+            return nil
+        }
+        while i < bytes.count, let key = varint() {
+            switch key & 7 {
+            case 0: guard varint() != nil else { return nil }
+            case 1: i += 8
+            case 5: i += 4
+            case 2:
+                guard let length = varint(), length <= UInt64(bytes.count - i) else { return nil }
+                let end = i + Int(length)
+                if key >> 3 == number { return Array(bytes[i..<end]) }
+                i = end
+            default: return nil
+            }
+        }
+        return nil
     }
 
     static func isChromeID(_ text: String) -> Bool {
@@ -195,6 +237,24 @@ enum ExtensionSupport {
         return nil
     }
 
+    // MARK: - Signature de Vela
+
+    /// Certificat qui signe Vela (« Developer ID Application: … », « Apple Development: … »), ou nil sans signature.
+    /// 1Password (et les apps du même type) ne parle qu'à un navigateur signé « Developer ID ».
+    static let signingAuthority: String? = {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let certificates = (info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = certificates.first else { return nil }
+        return SecCertificateCopySubjectSummary(leaf) as String?
+    }()
+
+    static var isSignedWithDeveloperID: Bool { signingAuthority?.hasPrefix("Developer ID Application") == true }
+
     // MARK: - Chrome Web Store
 
     /// Identifiant à partir d'un lien du Chrome Web Store (ou de l'identifiant lui-même).
@@ -216,7 +276,9 @@ enum ExtensionSupport {
             URLQueryItem(name: "nacl_arch", value: "arm"),
             URLQueryItem(name: "prod", value: "chromecrx"),
             URLQueryItem(name: "prodchannel", value: ""),
-            URLQueryItem(name: "prodversion", value: "138.0.7204.100"),
+            // Version de Chrome annoncée : le Web Store ne donne rien (réponse vide) si elle est plus ancienne que
+            // le minimum de l'extension (1Password demande Chrome 140).
+            URLQueryItem(name: "prodversion", value: "145.0.0.0"),
             URLQueryItem(name: "acceptformat", value: "crx3"),
             URLQueryItem(name: "x", value: "id=\(id)&installsource=ondemand&uc")
         ]

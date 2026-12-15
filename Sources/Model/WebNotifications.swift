@@ -82,6 +82,10 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         }
         let origin = Self.origin(of: message.frameInfo)
         switch type {
+        case "state":
+            // Décision actuelle (la liste du script date de la création de l'onglet).
+            if tab.isPrivate { return replyHandler("denied", nil) }
+            replyHandler(decisions[origin].map { $0 ? "granted" : "denied" } ?? "default", nil)
         case "request":
             if tab.isPrivate { return replyHandler("denied", nil) }
             if let decision = decisions[origin] { return replyHandler(decision ? "granted" : "denied", nil) }
@@ -124,6 +128,9 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         }
     }
 
+    /// Autorisé depuis les contrôles du site : macOS demande tout de suite s'il faut montrer les notifications.
+    func prepareSystemPermission() { requestSystemPermission() }
+
     private func requestSystemPermission() {
         guard !askedSystem else { return }
         askedSystem = true
@@ -141,6 +148,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         let tag = body["tag"] as? String ?? ""
         let identifier = tag.isEmpty ? UUID().uuidString : origin + "#" + tag
         shown[identifier] = Shown(tab: tab, frame: frame, pageID: pageID)
+        tab.noteNotification(title: content.title, body: content.body)
         let iconURL = (body["icon"] as? String).flatMap(URL.init(string:))
         Task {
             if let iconURL, let attachment = await Self.attachment(from: iconURL) { content.attachments = [attachment] }
@@ -201,6 +209,8 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
       const allowed = new Set(__ALLOWED__), denied = new Set(__DENIED__);
       let permission = allowed.has(location.origin) ? 'granted' : denied.has(location.origin) ? 'denied' : 'default';
       const instances = new Map();
+      // Décision à jour (autorisé depuis les contrôles du site après l'ouverture de l'onglet…).
+      handler.postMessage({ type: 'state' }).then((state) => { if (state) permission = state; }, () => {});
       class VelaNotification extends EventTarget {
         constructor(title, options = {}) {
           super();

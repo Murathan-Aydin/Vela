@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import WebKit
+import SecurityInterface
 import os
 
 enum WebConfig {
@@ -26,10 +27,11 @@ enum WebConfig {
 
     /// `dataStore` : cookies et connexions, partagés (.default) ou propres à un espace.
     @MainActor
-    static func make(dataStore: WKWebsiteDataStore = .default()) -> WKWebViewConfiguration {
+    static func make(dataStore: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
         _ = inspectorDetached
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = dataStore   // conservés entre les lancements
+        // Valeur par défaut résolue ici : un argument par défaut serait évalué hors de l'acteur principal.
+        config.websiteDataStore = dataStore ?? .default()   // conservés entre les lancements
         ContentBlocker.shared.install(in: config.userContentController)
         ExtensionManager.shared.attach(to: config)
         SelectionActions.install(in: config.userContentController)
@@ -271,6 +273,61 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     // MARK: - Cycle de vie
 
     /// Crée la WKWebView si besoin (premier affichage ou réveil après la veille).
+    // MARK: - Nouveautés (point rouge, comme Arc)
+
+    /// Dernière notification du site (expéditeur, message), montrée au survol de l'onglet.
+    struct News: Equatable {
+        var title: String
+        var body: String
+        var date: Date
+    }
+
+    /// Point rouge sur l'icône : le site a reçu quelque chose (notification, compteur du titre qui monte) pendant
+    /// qu'on regardait ailleurs. Il disparaît quand on ouvre l'onglet.
+    @Published var hasNews = false
+    @Published var lastNews: News?
+    private var unreadCount: Int?
+
+    /// Onglet à l'écran, Vela au premier plan : la nouveauté est vue tout de suite, pas de point.
+    private var isWatched: Bool {
+        NSApp.isActive && store?.currentTab === self && webView?.window?.isKeyWindow == true
+    }
+
+    func noteUnread(in title: String) {
+        let count = Omnibox.unreadCount(inTitle: title)
+        defer { unreadCount = count }
+        guard let count, count > (unreadCount ?? 0), unreadCount != nil, !isWatched else { return }
+        hasNews = true
+    }
+
+    func noteNotification(title: String, body: String) {
+        lastNews = News(title: title, body: body, date: Date())
+        if !isWatched { hasNews = true }
+    }
+
+    /// Le titre affiche un compteur de non-lus (messagerie) : à garder éveillé s'il est en favori ou épinglé.
+    var tracksUnread: Bool { unreadCount != nil }
+
+    func clearNews() {
+        if hasNews { hasNews = false }
+    }
+
+    /// Cadenas « Sécurisé » : le certificat du site dans la fenêtre de macOS (émetteur, validité, chaîne).
+    func showCertificate() {
+        guard let webView, let window = webView.window else { return }
+        guard let trust = webView.serverTrust else {
+            let alert = NSAlert()
+            alert.messageText = "Connexion non chiffrée"
+            alert.informativeText = "Ce site n'utilise pas HTTPS : ce que tu y tapes (mots de passe compris) peut être lu "
+                + "sur le réseau."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil, contextInfo: nil,
+                                                     trust: trust,
+                                                     message: "Certificat de \(url?.host ?? "ce site")")
+    }
+
     /// Navigation privée (PrivateWindow) : session en mémoire seulement, rien d'enregistré.
     var privateDataStore: WKWebsiteDataStore?
     var isPrivate: Bool { privateDataStore != nil }
@@ -310,7 +367,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
         bag = [
             wv.publisher(for: \.title).receive(on: DispatchQueue.main).sink { [weak self] value in
-                if let value, !value.isEmpty { self?.title = value }
+                guard let self, let value, !value.isEmpty else { return }
+                self.title = value
+                self.noteUnread(in: value)
             },
             wv.publisher(for: \.url).receive(on: DispatchQueue.main).sink { [weak self] value in
                 if let value { self?.url = value }
@@ -652,6 +711,26 @@ extension BrowserTab: WKNavigationDelegate {
     /// Nouvelle page affichée : fin du fondu de précédent/suivant.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if fadeRestore != nil { fadeIn() }
+    }
+
+    /// Authentification HTTP (Basic, Digest, NTLM) : le serveur demande un identifiant avant d'envoyer la page.
+    /// Sans réponse, WebKit continue sans identifiant et la page reste blanche (401). Vela affiche la fenêtre de
+    /// connexion, comme Safari et Arc.
+    func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+               NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate].contains(method) else {
+            return (.performDefaultHandling, nil)
+        }
+        // Identifiant déjà connu (mémorisé, ou tapé pour cette session) et pas encore refusé.
+        if challenge.previousFailureCount == 0, let known = challenge.proposedCredential, known.hasPassword {
+            return (.useCredential, known)
+        }
+        guard let credential = await HTTPAuthPrompt.credential(for: challenge, in: webView, tab: self) else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+        return (.useCredential, credential)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

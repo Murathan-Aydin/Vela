@@ -38,6 +38,7 @@ struct VelaApp: App {
 private struct BrowserWindowRoot: View {
     @StateObject private var holder: WindowStoreHolder
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     init(primary: BrowserStore) {
         _holder = StateObject(wrappedValue: WindowStoreHolder(primary: primary))
@@ -50,6 +51,7 @@ private struct BrowserWindowRoot: View {
             .focusedSceneObject(holder.store)
             .onAppear {
                 AppDelegate.openNewWindow = { openWindow(id: "browser") }
+                SettingsWindow.openAction = { openSettings() }
                 if !holder.store.isSecondary { AppDelegate.primary = holder.store }
             }
             .onDisappear { holder.release() }
