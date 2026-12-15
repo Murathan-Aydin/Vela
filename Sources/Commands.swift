@@ -40,9 +40,6 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("g")
             Button("Occurrence précédente") { store.findNext(backwards: true) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
-            Divider()
-            Button("Remplir avec 1Password") { store.onePasswordShortcut() }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
         }
 
         CommandGroup(replacing: .saveItem) {

@@ -32,7 +32,6 @@ enum WebConfig {
         config.websiteDataStore = dataStore   // conservés entre les lancements
         ContentBlocker.shared.install(in: config.userContentController)
         ExtensionManager.shared.attach(to: config)
-        Autofill.install(in: config.userContentController)
         SelectionActions.install(in: config.userContentController)
         WebNotifications.install(in: config.userContentController)
         config.applicationNameForUserAgent = safariSuffix
@@ -196,9 +195,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     /// Lien sous la souris : affiché en bas de la page, comme dans Safari et Arc.
     @Published private(set) var hoveredLink: URL?
-    /// Champ de connexion actif : la carte de suggestions 1Password s'affiche dessous.
-    @Published private(set) var autofillField: Autofill.Field?
-    private var autofillHide: DispatchWorkItem?
 
     var lastActive = Date()
     /// Historique ← → et position, gardés pendant la veille (et entre deux lancements).
@@ -352,7 +348,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         isLoading = false
         progress = 0
         hoveredLink = nil
-        autofillField = nil
         selection = nil
     }
 
@@ -448,49 +443,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         return (result as? NSNumber)?.intValue ?? 0
     }
 
-    // MARK: - Suggestions 1Password
-
-    /// Appelé par le script de la page : champ de connexion actif (ou nil quand on en sort).
-    /// La liste s'ouvre d'elle-même en entrant dans un nouveau champ.
-    /// À la sortie, on attend un peu : le clic sur la liste doit avoir le temps d'agir.
-    func autofillFocus(_ field: Autofill.Field?) {
-        autofillHide?.cancel()
-        if let field {
-            let isNew = autofillField?.kind != field.kind || autofillField == nil
-            if autofillField != field { autofillField = field }
-            if isNew { setAutofillMenu(true) }
-        } else {
-            let hide = DispatchWorkItem { [weak self] in
-                self?.autofillField = nil
-                self?.setAutofillMenu(false)
-            }
-            autofillHide = hide
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: hide)
-        }
-    }
-
-    /// Liste de suggestions ouverte (sous le champ actif).
-    @Published private(set) var autofillMenuOpen = false
-    /// Ligne choisie au clavier.
-    @Published var autofillSelection = 0
-    /// Dernière touche reçue (↓ ↑ Entrée Échap), avec un compteur pour la voir même répétée.
-    @Published private(set) var autofillKeyEvent: (key: String, count: Int) = ("", 0)
-
-    func setAutofillMenu(_ open: Bool) {
-        if autofillMenuOpen != open { autofillMenuOpen = open }
-        autofillSelection = 0
-        Autofill.setMenuOpen(open, in: webView)
-    }
-
-    func autofillKey(_ key: String) {
-        autofillKeyEvent = (key, autofillKeyEvent.count + 1)
-    }
-
-    func dismissAutofill() {
-        autofillHide?.cancel()
-        setAutofillMenu(false)
-    }
-
     // MARK: - Captures
 
     /// Zone visible de la page.
@@ -551,70 +503,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         pdf.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         return bitmap
-    }
-
-    // MARK: - Remplissage (1Password)
-
-    /// Remplit l'identifiant, le mot de passe et le code 2FA dans les champs visibles de la page.
-    /// Renvoie ce qui a été rempli (« identifiant », « mot de passe », « code »).
-    func fillLogin(username: String?, password: String?, totp: String?) async -> [String] {
-        guard let wv = webView else { return [] }
-        let script = """
-        const visible = (el) => {
-          const r = el.getBoundingClientRect();
-          const s = getComputedStyle(el);
-          return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-        };
-        const editable = (el) => visible(el) && !el.disabled && !el.readOnly;
-        const inputs = Array.from(document.querySelectorAll('input')).filter(editable);
-        const textLike = (i) => ['text', 'email', 'tel', ''].includes((i.type || '').toLowerCase());
-        // Le libellé compte aussi (« Authenticator Code » au-dessus du champ, sans name ni id parlant).
-        const labelText = (i) => [...(i.labels || [])].map((l) => l.textContent).join(' ');
-        const hint = (i) => [i.name, i.id, i.autocomplete, i.placeholder, i.getAttribute('aria-label'), labelText(i)].join(' ').toLowerCase();
-        // Saisie « comme au clavier » : les sites en React, Angular… voient la nouvelle valeur.
-        const setValue = (el, value) => {
-          el.focus();
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          setter.call(el, value);
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        const filled = [];
-        const pass = inputs.find((i) => i.type === 'password');
-        const otpHint = /otp|totp|2fa|mfa|one.?time|verification|authenticat|token|code|à usage unique|a usage unique/;
-        const otpField = inputs.find((i) => i.type !== 'password' && !/email/.test(i.type || '') &&
-          (i.autocomplete === 'one-time-code' || otpHint.test(hint(i))));
-        // Code en cases séparées (une case par chiffre, maxlength=1) : chaque chiffre dans sa case.
-        const otpBoxes = otpField && otpField.maxLength === 1
-          ? inputs.filter((i) => i.maxLength === 1 && i.type !== 'password') : [];
-        let user = inputs.find((i) => textLike(i) && /username|email/.test(i.autocomplete || ''));
-        if (!user && pass) {
-          const before = inputs.slice(0, inputs.indexOf(pass)).filter(textLike);
-          user = before[before.length - 1];
-        }
-        if (!user && !pass && !otpField) {
-          user = inputs.find((i) => textLike(i) && /user|login|mail|identifiant|account/.test(hint(i)))
-            || inputs.find((i) => i.type === 'email');
-        }
-        if (username && user && user !== otpField) { setValue(user, username); filled.push('identifiant'); }
-        if (password && pass) { setValue(pass, password); filled.push('mot de passe'); }
-        // Code à usage unique : aussi sur la page du mot de passe (Teleport, GitLab… demandent tout d'un coup).
-        if (totp && otpField && otpField !== user) {
-          if (otpBoxes.length >= totp.length) {
-            [...totp].forEach((digit, index) => setValue(otpBoxes[index], digit));
-          } else {
-            setValue(otpField, totp);
-          }
-          filled.push('code');
-        }
-        return filled;
-        """
-        var arguments: [String: Any] = [:]
-        arguments["username"] = username ?? NSNull()
-        arguments["password"] = password ?? NSNull()
-        arguments["totp"] = totp ?? NSNull()
-        let result = try? await wv.callAsyncJavaScript(script, arguments: arguments, contentWorld: .page)
-        return result as? [String] ?? []
     }
 
     /// Fermeture de la barre de recherche : on retire la sélection laissée sur la page.
@@ -691,11 +579,6 @@ extension BrowserTab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         store?.downloads.track(download)
-    }
-
-    /// Nouvelle page : la clé 1Password de l'ancienne disparaît (le script de la nouvelle la remettra si besoin).
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if autofillField != nil { autofillFocus(nil) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

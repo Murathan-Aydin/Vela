@@ -112,9 +112,7 @@ final class BrowserStore: ObservableObject {
     @Published var showOnboarding = !UserDefaults.standard.bool(forKey: "onboarding.done")
     /// Fichier > Importer depuis un navigateur…
     @Published var showImport = false
-    /// Panneau 1Password (bouton clé de la barre d'adresse, ⇧⌘L)
-    @Published var showPasswords = false
-    /// Message bref en bas de la fenêtre (« Rempli avec 1Password »…)
+    /// Message bref en bas de la fenêtre (« Capture enregistrée »…)
     @Published var toast: String?
     var toastTask: Task<Void, Never>?
 

@@ -148,3 +148,20 @@ extension View {
         }
     }
 }
+
+/// Message bref en bas de la fenêtre.
+struct Toast: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .cardBackground(Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.1)))
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+            .padding(.bottom, 22)
+            .allowsHitTesting(false)
+    }
+}

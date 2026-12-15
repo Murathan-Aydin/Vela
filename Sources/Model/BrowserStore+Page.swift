@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Actions sur la page : contrôles du site, 1Password, recherche dans la page.
+/// Actions sur la page : contrôles du site, recherche dans la page.
 extension BrowserStore {
     // MARK: - Contrôles du site (comme Arc)
 
@@ -37,7 +37,7 @@ extension BrowserStore {
 
     /// Efface les données (cache ou cookies) du site de l'onglet affiché, dans la session de son espace.
     func clearSiteData(cookies: Bool) {
-        guard let tab = activeTab, let site = OnePassword.site(of: tab.url) else { return }
+        guard let tab = activeTab, let site = BrowserStore.site(of: tab.url) else { return }
         let dataStore = dataStore(for: tab)
         let types: Set<String> = cookies
             ? [WKWebsiteDataTypeCookies, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage,
@@ -51,47 +51,6 @@ extension BrowserStore {
                 tab.reload()
                 self?.show(toast: cookies ? "Cookies de \(site) effacés" : "Cache de \(site) effacé")
             }
-        }
-    }
-
-    // MARK: - 1Password
-
-    /// ⇧⌘L : identifiant déjà choisi sur ce site (page suivante d'une connexion) → remplit tout de suite ;
-    /// sinon, ouvre le panneau 1Password.
-    func onePasswordShortcut() {
-        guard let tab = activeTab else { return }
-        guard OnePassword.isEnabled else {
-            return show(toast: "1Password est désactivé : Réglages > Général > 1Password")
-        }
-        if let item = OnePassword.shared.recentItem(tab: tab.id, url: tab.url) {
-            Task { await fill(with: item) }
-        } else {
-            showPasswords = true
-        }
-    }
-
-    /// Mot-clé du compte 1Password à proposer en premier : le nom de l'espace (« OID » → compte OID).
-    var onePasswordPreference: String { space.name.lowercased() }
-
-    /// Remplit la page avec cet identifiant. Renvoie un message d'erreur, ou nil si tout va bien.
-    @discardableResult
-    func fill(with item: OnePassword.Item) async -> String? {
-        guard let tab = activeTab else { return "Aucune page ouverte." }
-        do {
-            let credentials = try await OnePassword.shared.credentials(for: item)
-            let filled = await tab.fillLogin(username: credentials.username, password: credentials.password,
-                                             totp: credentials.totp)
-            OnePassword.shared.remember(item, tab: tab.id, url: tab.url)
-            showPasswords = false
-            if filled.isEmpty {
-                show(toast: "Aucun champ de connexion trouvé sur la page")
-            } else {
-                show(toast: "1Password : " + filled.joined(separator: ", ") + " rempli" + (filled.count > 1 ? "s" : "")
-                     + (filled.contains("mot de passe") ? "" : " — ⇧⌘L sur la page suivante"))
-            }
-            return nil
-        } catch {
-            return error.localizedDescription
         }
     }
 
@@ -156,5 +115,18 @@ extension BrowserStore {
     func togglePinnedCollapsed() {
         spaces[spaceIndex].pinnedCollapsed.toggle()
         save()
+    }
+}
+
+extension BrowserStore {
+    /// Site d'une adresse (« mail.google.com » → « google.com », « bbc.co.uk » reste entier).
+    nonisolated static func site(of url: URL?) -> String? {
+        guard var host = url?.host?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let parts = host.split(separator: ".")
+        guard parts.count > 2 else { return host }
+        let secondLevel = ["co", "com", "org", "net", "gouv", "ac", "gov", "edu"]
+        let keep = secondLevel.contains(String(parts[parts.count - 2])) && parts.last!.count == 2 ? 3 : 2
+        return parts.suffix(keep).joined(separator: ".")
     }
 }

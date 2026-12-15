@@ -468,7 +468,6 @@ private struct SplitPaneMenu: View {
 struct TabContent: View {
     @EnvironmentObject private var store: BrowserStore
     @ObservedObject var tab: BrowserTab
-    @AppStorage(OnePassword.enabledKey) private var onePassword = OnePassword.isEnabled
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -504,15 +503,6 @@ struct TabContent: View {
             }
         }
         .animation(.easeOut(duration: 0.12), value: tab.selection?.id)
-        // Suggestions 1Password sous le champ de connexion actif
-        .overlay(alignment: .topLeading) {
-            if onePassword, let field = tab.autofillField {
-                AutofillOverlay(tab: tab, field: field)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.12), value: tab.autofillField)
-        .animation(.easeOut(duration: 0.12), value: tab.autofillMenuOpen)
         .animation(.easeOut(duration: 0.12), value: tab.hoveredLink)
     }
 }

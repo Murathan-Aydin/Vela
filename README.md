@@ -43,7 +43,6 @@ Pour l'avoir hors de Xcode : *Product > Archive*, ou copie `Vela.app` depuis le 
 | ⌥-clic sur un lien | Aperçu flottant (Échap ou ⌘W pour fermer, ⌘↩ pour l'ouvrir en onglet) |
 | ⌘Y | Historique (par jour, avec recherche) |
 | ⇧⌘A | Onglets archivés |
-| ⇧⌘L | Remplir avec 1Password |
 | ⌘, | Réglages (veille, archivage, bloqueur) |
 | ⌥⌘I | Inspecteur web (ou clic droit > Inspecter l'élément) |
 | ⌥⌘P | Image dans l'image (vidéo de la page) |
@@ -75,7 +74,7 @@ Sources/
     BrowserStore+Split.swift      écran partagé (et dépôt d'un onglet sur la page)
     BrowserStore+Peek.swift       aperçu flottant, aperçu au survol
     BrowserStore+History.swift    archives et historique
-    BrowserStore+Page.swift       contrôles du site, 1Password, ⌘F
+    BrowserStore+Page.swift       contrôles du site, ⌘F
     BrowserStore+CommandBar.swift barre ⌘T
     BrowserStore+Import.swift     import depuis un autre navigateur
     Assistant.swift       assistant IA (⌘J) : conversation, fournisseurs, surlignage
@@ -91,7 +90,6 @@ Sources/
     Extensions.swift      extensions web (WKWebExtensionController)
     ExtensionSupport.swift adaptation des extensions Chrome, identifiant Chrome, Chrome Web Store
     NativeMessaging.swift messagerie native (extension ↔ app du Mac)
-    OnePassword.swift     1Password par la ligne de commande op (liste, remplissage, code 2FA)
     BrowserImport.swift   lecture d'Arc, Dia et des navigateurs Chromium (profils, favoris, onglets, historique)
     Favicons.swift        icônes des sites, lues sur la page et gardées en cache
   Views/
@@ -161,10 +159,10 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 - **Session séparée par espace** (profils d'Arc) : menu « … » de l'espace > Session séparée (activée d'office
   pour les nouveaux espaces). Cookies, connexions et historique propres à l'espace, pour avoir par exemple
   deux comptes Google. Une icône 👤 à côté du nom le signale. Chaque espace a sa propre grille de favoris, dans sa session.
-- **Extensions** (Réglages ⌘, > Extensions) : extensions Chrome reprises d'Arc, Dia ou Chrome en un clic,
+- **Extensions** (Réglages ⌘, > Extensions, présenté comme dans Safari) : extensions Chrome reprises d'Arc, Dia ou Chrome en un clic,
   Chrome Web Store (lien), dossier/.zip/.crx, ou extension Safari d'une app (Bitwarden…).
   Vela adapte les extensions Chrome à WebKit et relie la messagerie native comme Chrome :
-  **1Password** parle à son app. Dans 1Password : Réglages > Navigateur > Ajouter un navigateur > Vela.
+  Une extension qui parle à une app du Mac (messagerie native) est reliée à cette app.
 - **Écran d'accueil** au premier lancement (comme Arc et Dia) : présentation, import, réglages rapides,
   navigateur par défaut. Fichier > Écran d'accueil… pour le revoir.
 - **Import** (accueil, ou Fichier > Importer depuis un navigateur…) : Arc (espaces, favoris, épinglés, onglets),
@@ -179,7 +177,7 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 - **Captures** : ⇧⌘1 zone visible, ⇧⌘2 page entière (PNG dans Téléchargements, copiée).
 - **Clic droit sur la page** (comme Dia et Chrome) : précédent, suivant, recharger, enregistrer sous, imprimer,
   partager, copier l'adresse, traduire (Google Traduction), image dans l'image, captures, technologies du site, entrées des extensions
-  (1Password…), code source, inspecter. Sur une vidéo : « Image dans l'image ».
+  , code source, inspecter. Sur une vidéo : « Image dans l'image ».
 - **Image dans l'image** (comme Arc) : en quittant un onglet qui joue une vidéo, elle continue dans une petite
   fenêtre, et revient dans sa page au retour (Réglages > Onglets pour le couper). WebKit la désactive d'office
   dans les apps : Vela la réactive.
@@ -224,10 +222,6 @@ Tests/                    Swift Testing (⌘U) : Omnibox, Persistence, Migration
 
 ## À savoir
 
-- **1Password** — Suggestions dans les champs : une carte apparaît sous un champ identifiant ou mot de passe.
-  Sinon bouton clé de la barre d'adresse ou **⇧⌘L**, par la ligne de commande officielle `op`
-  (`brew install 1password-cli`, puis 1Password > Réglages > Développeur > « Intégrer à la CLI 1Password »).
-  L'extension de navigateur 1Password exige un navigateur signé « Developer ID » (compte développeur payant).
 - Vela se présente comme le Safari installé (version lue dans Safari.app) : sinon Google refuse la connexion (« navigateur pas sécurisé »).
 - Pour en faire ton navigateur par défaut : Réglages Système > Bureau et Dock > Navigateur web par défaut.
 
